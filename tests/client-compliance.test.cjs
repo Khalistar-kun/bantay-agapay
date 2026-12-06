@@ -14,7 +14,7 @@ function moduleAt(file,stubs={}){
  const mod={exports:{}}
  const env={NEXT_PUBLIC_SUPABASE_URL:'https://fake.supabase.test',SUPABASE_SERVICE_ROLE_KEY:'fake-key'}
  vm.runInNewContext(js,{module:mod,exports:mod.exports,require:id=>stubs[id]||(id==='@/lib/biometrics/face-comparator'
-  ?{compareEnrolledFaces:async()=>({status:'ERROR',confidence:null,modelVersion:null})}
+  ?{compareEnrolledFaces:async()=>({status:'ERROR',confidence:null,modelVersion:null}),faceComparisonConfigured:()=>false}
   :id==='@/lib/server/rate-limit'?{consumeRateLimit:async()=>true}
   :id==='@/lib/server/sms-gateway'?{smsGatewayConfigured:()=>true}
   :id==='@/lib/server/location-session'?{locationSessionCookie:()=>({name:'test',value:'signed',options:{}})}:require(id)),
@@ -38,16 +38,57 @@ const claim={
  birthDate:'1984-04-02',address:'Barangay One Meycauayan',
  studentFullName:'Ana Santos',studentGrade:'7',studentSection:'Rizal'
 }
-test('guardian data match normalizes harmless formatting but blocks any actual field mismatch',()=>{
+test('guardian data match normalizes harmless formatting but blocks any identity field mismatch',()=>{
  assert.equal(compliance.guardianDetailsMatch(claim,guardian,student),true)
  for(const bad of [
   {...claim,contactNumber:'09170000001'},
   {...claim,birthDate:'1984-04-03'},
-  {...claim,address:'Different Street'},
   {...claim,studentGrade:'8'},
-  {...claim,studentSection:'Dahlia'},
-  {...claim,studentFullName:'Another Child'}
+  {...claim,studentFullName:'Another Child'},
+  {...claim,fullName:'Rosa A. Santos'},
+  {...claim,fullName:'Maria A. Reyes'}
  ])assert.equal(compliance.guardianDetailsMatch(bad,guardian,student),false)
+})
+test('beta #7: real-world formatting differences no longer cause false guardian mismatches',()=>{
+ for(const ok of [
+  {...claim,fullName:'Maria Santos'},                 // middle initial omitted
+  {...claim,fullName:'Ma. Alcantara Santos'},         // "Ma." abbreviation, full middle name
+  {...claim,fullName:'MARÍA A. SANTOS'},              // accent and capitals
+  {...claim,studentGrade:'Grade 7'},
+  {...claim,studentGrade:'G-7'},
+  {...claim,studentGrade:'VII'},
+  {...claim,studentGrade:'07'},
+  {...claim,studentSection:'Section Rizal'},
+  {...claim,studentFullName:'ANA B. SANTOS'},
+  {...claim,address:'Brgy. 1, Meycauayan City'},      // address recorded differently
+  {...claim,studentSection:'Dahlia'},                 // section changed this school year
+ ])assert.equal(compliance.guardianDetailsMatch(ok,guardian,student),true,JSON.stringify(ok))
+})
+test('beta #7: compound Filipino surnames and suffixes compare by meaning, not spacing',()=>{
+ assert.equal(compliance.personNamesMatch('Juan A. Dela Cruz Jr.','Juan dela Cruz'),true)
+ assert.equal(compliance.personNamesMatch('Juan Delacruz','Juan De La Cruz'),true)
+ assert.equal(compliance.personNamesMatch('Juan Cruz','Juan Dela Cruz'),true)
+ assert.equal(compliance.personNamesMatch('Juan Santos','Juan Dela Cruz'),false)
+ assert.equal(compliance.personNamesMatch('Pedro Dela Cruz','Juan Dela Cruz'),false)
+})
+test('beta #7: staff see exactly which fields differ; address and section are advisory',()=>{
+ const report=compliance.guardianMatchReport({...claim,address:'Elsewhere',studentGrade:'9'},guardian,student)
+ assert.equal(report.address,false)
+ assert.equal(report.grade,false)
+ assert.equal(report.studentName,true)
+ assert.equal(compliance.reportPasses(report),false)
+ assert.deepEqual(compliance.BLOCKING_FIELDS.includes('address'),false)
+ assert.deepEqual(compliance.BLOCKING_FIELDS.includes('section'),false)
+ assert.equal(compliance.normalizedGrade('Grade 10'),'10')
+ assert.equal(compliance.normalizedGrade('Kinder'),'k')
+})
+test('beta #5: only Parent, Guardian, Guest and Alumni are offered and accepted',()=>{
+ assert.deepEqual([...compliance.VISITOR_TYPES],['Parent','Guardian','Guest','Alumni'])
+ const sql=source('supabase/migrations/15_beta_feedback_guardian_admission.sql')
+ assert.match(sql,/BEFORE INSERT ON public\.pre_registrations/)
+ assert.match(sql,/NOT IN \('Parent', 'Guardian', 'Guest', 'Alumni'\)/)
+ assert.doesNotMatch(source('lib/validation/schemas.ts'),/Supplier|Government/)
+ assert.doesNotMatch(source('public/client-demo/script.js'),/'Supplier'|'Government'/)
 })
 test('child-related purpose always requires authorized guardian status, even if visitor selects Guest',()=>{
  assert.equal(compliance.requiresGuardianCheck('Guest','Child Emergency'),true)
@@ -103,14 +144,16 @@ test('security gate blocks guardian mismatch without invoking admission transact
    full_name:'Fictional Guardian',contact_number:'09170000000',visitor_type:'Parent',
    purpose:'Child Emergency',guardian_birth_date:'1980-01-01',guardian_address:'Address',
    student_full_name:'Fictional Child',student_grade:'8',student_section:'A',
-   guardian_details_status:'MISMATCH',photo_review_status:'PASSED',
+   guardian_details_status:'MISMATCH',photo_review_status:'PASSED',visitor_photo_path:'p.jpg',
    status:'PRE_REGISTERED',expires_at:'2099-01-01T00:00:00Z'}
  const db={
   from(table){
    if(table==='pre_registrations')return {select(){return this},eq(){return this},
       maybeSingle:async()=>({data:prereg,error:null})}
+   if(table==='authorized_guardians')return {select(){return this},eq(){return this},maybeSingle:async()=>({data:null,error:null})}
    return {insert:async()=>{incidents++;return{error:null}}}
-  },rpc(){rpcCalls++;throw Error('Admission must not run')}
+  },rpc(){rpcCalls++;throw Error('Admission must not run')},
+  storage:{from:()=>({createSignedUrl:async()=>({data:{signedUrl:'https://signed.test/p'},error:null})})}
  }
  const route=moduleAt('app/api/security/gate/route.ts',{
   'next/server':next,
@@ -118,7 +161,10 @@ test('security gate blocks guardian mismatch without invoking admission transact
    requireStaff:async()=>({profileId:'staff-test',role:'SECURITY'}),
    schoolDb:()=>db,denyCrossOrigin:()=>null,
    qrTokenPattern:/^[a-f0-9]{32}$/,noStore:{},
-   revalidateGuardianRegistration:async()=>false,safeText:x=>x
+   resolveRegistration:async()=>({matched:false,guardianId:null,studentId:null,
+     report:{contactNumber:true,birthDate:true,guardianName:true,studentName:false,grade:true,section:true,address:true},
+     reason:'DETAILS_DIFFER'}),
+   RESOLUTION_MESSAGES:{DETAILS_DIFFER:'Some details differ.'},safeText:x=>x
   },
   '@/lib/client-compliance':compliance
  })
@@ -126,22 +172,34 @@ test('security gate blocks guardian mismatch without invoking admission transact
  assert.equal(result.status,403)
  assert.equal(rpcCalls,0)
  assert.equal(incidents,1)
+ // Staff are told exactly why approval is blocked (beta #2), including the differing field.
+ assert.ok(result.body.blockers.some(b=>/Student name/.test(b)),JSON.stringify(result.body))
 })
 test('photo review for a guardian requires explicit reference-image review',async()=>{
  const prereg={id:'00000000-0000-4000-8000-000000000002',visitor_type:'Parent',
- purpose:'Child Emergency',status:'PRE_REGISTERED'}
- const db={from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:prereg,error:null})})}
+ purpose:'Child Emergency',status:'PRE_REGISTERED',visitor_photo_path:'p.jpg'}
+ let signedUrlAvailable=true
+ const db={from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:prereg,error:null})}),
+  storage:{from:()=>({createSignedUrl:async()=>signedUrlAvailable
+    ?{data:{signedUrl:'https://signed.test/p'},error:null}:{data:null,error:new Error('Object not found')}})}}
  const gate=moduleAt('app/api/security/gate/route.ts',{
   'next/server':next,
   '@/lib/server/client-compliance-db':{
    requireStaff:async()=>({profileId:'staff',role:'SECURITY'}),
    schoolDb:()=>db,denyCrossOrigin:()=>null,qrTokenPattern:/^[a-f0-9]{32}$/,noStore:{},
-   revalidateGuardianRegistration:async()=>true,safeText:x=>x
+   resolveRegistration:async()=>({matched:true,guardianId:null,studentId:null,report:null,reason:'MATCH'}),
+   RESOLUTION_MESSAGES:{},safeText:x=>x
   },
   '@/lib/client-compliance':compliance
  })
  const result=await gate.POST(req({token:'a'.repeat(32),action:'review-photo',decision:'PASSED',referenceReviewed:false}))
  assert.equal(result.status,422)
+ assert.match(result.body.error,/enrolled guardian reference/)
+ // Beta #10: a missing registered photo can never be marked as checked.
+ signedUrlAvailable=false
+ const noPhoto=await gate.POST(req({token:'a'.repeat(32),action:'review-photo',decision:'PASSED',referenceReviewed:true}))
+ assert.equal(noPhoto.status,422)
+ assert.match(noPhoto.body.error,/No registered photograph/)
 })
 test('SQL schema prevents anonymous reads of minor records and handles gate entry/exit atomically',()=>{
  const sql=source('supabase/migrations/10_client_guardian_preregistration.sql')
@@ -188,11 +246,13 @@ test('faculty directory hides unpublished staff offices and uses restricted staf
  assert.match(admin,/requireStaff\('ADMIN'\)/)
  assert.match(form,/Search teacher name/)
 })
-test('guardian ordinary gate approval needs separately approved face match',()=>{
+test('guardian approval needs a provider face match when configured, otherwise side-by-side reference review',()=>{
  const code=source('app/api/security/gate/route.ts')
- assert.match(code,/biometricReady/)
- assert.match(code,/pr\.biometric_status==='MATCH'/)
+ assert.match(code,/faceComparisonConfigured\(\)&&pr\.biometric_status!=='MATCH'/)
  assert.match(code,/compareEnrolledFaces/)
+ assert.match(code,/body\.referenceReviewed!==true&&decision==='PASSED'/)
+ const sql=source('supabase/migrations/15_beta_feedback_guardian_admission.sql')
+ assert.match(sql,/biometric_status NOT IN \('MATCH', 'NOT_REQUIRED'\)/)
  const ui=source('app/security/gate/page.tsx')
  assert.match(ui,/Run Approved Face Comparison/)
  assert.match(ui,/biometricStatus==="MATCH"/)

@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
     }
     if (action === 'destinations') {
       const { data, error } = await supabase.from('destinations')
-        .select('id,name,building,room,description').eq('active', true).order('name')
+        .select('id,name,building,floor,room,description,landmark').eq('active', true).order('name')
       if (error) return NextResponse.json({ error: error.message }, { status: 500 })
       return NextResponse.json({ destinations: data || [] })
     }

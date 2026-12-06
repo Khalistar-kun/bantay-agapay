@@ -100,13 +100,13 @@ export default function SecurityOperationsDashboard(){
      </div>
      <p className="mt-1 text-xs text-gray-500">Pre-registered visitors are NOT counted as inside the school.</p>
      <div className="mt-4 grid gap-2">
-      {pre.slice(0,12).map(v=><div key={v.id} className="min-w-0 rounded-xl border border-rose-100 p-3.5">
+      {pre.slice(0,12).map(v=><Link href={"/security/gate?id="+encodeURIComponent(v.id)} key={v.id} className="block min-w-0 rounded-xl border border-rose-100 p-3.5 hover:border-[#82172a]">
        <div className="flex items-center justify-between gap-3">
         <div className="min-w-0"><strong className="block break-words text-sm">{v.full_name}</strong>
          <p className="mt-1 text-xs text-gray-500">{v.reference_number} · {v.purpose}</p></div>
         <span className={"shrink-0 text-xs font-bold "+(v.status==="NEEDS_REVIEW"?"text-red-800":"text-amber-700")}>{v.status.replace(/_/g," ")}</span>
        </div>
-      </div>)}
+      </Link>)}
       {!pre.length&&<p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-500">No pending home pre-registrations.</p>}
      </div>
      <Link href="/security/gate" className="mt-4 block rounded-xl bg-[#82172a] px-4 py-3 text-center text-sm font-semibold text-white">Open QR Gate Scanner</Link>

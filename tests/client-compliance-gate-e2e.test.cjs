@@ -29,7 +29,7 @@ const photo=Buffer.concat([Buffer.from([255,216,255]),Buffer.alloc(130)])
 const photoInput='data:image/jpeg;base64,'+photo.toString('base64')
 const origin='https://bantay-test.school.example'
 
-function setup({guardian=true,match=true,biometric='MATCH'}={}){
+function setup({guardian=true,match=true,biometric='MATCH',provider=true}={}){
  const dest={id:destId,name:'Faculty Office',building:'Building 1',active:true}
  const tables={
   pre_registrations:[],visits:[],visitors:[],security_incidents:[],
@@ -38,7 +38,7 @@ function setup({guardian=true,match=true,biometric='MATCH'}={}){
     id:guardianId,reference_photo_path:'reference.jpg',active:true,verified_at:'2026-11-17'
   }],
  }
- const cfg={role:'SECURITY',matched:match,provider:{status:biometric,confidence:biometric==='MATCH'?.991:null,modelVersion:'school-approved-mock-1'},calls:[],proofUsed:false}
+ const cfg={role:'SECURITY',matched:match,providerConfigured:provider,registryStudent:match?'Fictional Child':'Registered Child',provider:{status:biometric,confidence:biometric==='MATCH'?.991:null,modelVersion:'school-approved-mock-1'},calls:[],proofUsed:false}
  const qb=(table)=>{
   const filters=[],opts={};let mutation='select',payload
   const rows=tables[table]||[]
@@ -47,7 +47,7 @@ function setup({guardian=true,match=true,biometric='MATCH'}={}){
     eq(k,v){filters.push(r=>r[k]===v);return q},
     gte(k,v){filters.push(r=>r[k]>=v);return q},
     in(k,values){filters.push(r=>values.includes(r[k]));return q},
-    order(){return q},limit(){return q},
+    order(){return q},limit(){return q},or(){return q},
     insert(v){mutation='insert';payload=v;return q},
     update(v){mutation='update';payload=v;return q},
     delete(){mutation='delete';return q},
@@ -90,7 +90,7 @@ function setup({guardian=true,match=true,biometric='MATCH'}={}){
     const p=tables.pre_registrations.find(x=>x.id===args.p_id)
     if(!p||p.status!=='PRE_REGISTERED'||p.photo_review_status!=='PASSED'||
       (compliance.requiresGuardianCheck(p.visitor_type,p.purpose)&&
-        (p.biometric_status!=='MATCH'||p.guardian_details_status!=='MATCH')))
+        (!['MATCH','NOT_REQUIRED'].includes(p.biometric_status)||p.guardian_details_status!=='MATCH')))
       return{data:null,error:new Error('Admission refused')}
     const visitId=crypto.randomUUID()
     p.status='ADMITTED';p.visit_id=visitId
@@ -117,7 +117,15 @@ function setup({guardian=true,match=true,biometric='MATCH'}={}){
   noStore:{},consentNotice:()=> 'Not entry approval',
   safeText:(v,min=2,max=200)=>typeof v==='string'&&v.trim().length>=min&&v.trim().length<=max?v.trim():null,
   resolveAuthorizedGuardian:async()=>({matched:cfg.matched,guardianId:cfg.matched?guardianId:null,studentId:cfg.matched?studentId:null}),
-  revalidateGuardianRegistration:async()=>cfg.matched
+  revalidateGuardianRegistration:async()=>cfg.matched,
+  // Registry match for an existing row: the mock registry knows one student name.
+  resolveRegistration:async(_db,pr)=>{
+   if(!compliance.requiresGuardianCheck(pr.visitor_type,pr.purpose))return null
+   const ok=pr.student_full_name===cfg.registryStudent
+   return{matched:ok,guardianId:ok?guardianId:null,studentId:ok?studentId:null,reason:ok?'MATCH':'DETAILS_DIFFER',
+    report:{contactNumber:true,birthDate:true,guardianName:true,studentName:ok,grade:true,section:true,address:true}}
+  },
+  RESOLUTION_MESSAGES:{MATCH:'Match.',DETAILS_DIFFER:'Some details differ.'}
  }
  const mocks={
   'next/server':{NextResponse:{json:(body,opt={})=>({body,status:opt.status||200})}},
@@ -126,7 +134,7 @@ function setup({guardian=true,match=true,biometric='MATCH'}={}){
   '@/lib/server/rate-limit':{consumeRateLimit:async()=>true},
   '@/lib/server/sms-gateway':{smsGatewayConfigured:()=>true},
   '@/lib/server/location-session':{locationSessionCookie:()=>({name:'test',value:'signed',options:{}})},
-  '@/lib/biometrics/face-comparator':{compareEnrolledFaces:async()=>cfg.provider}
+  '@/lib/biometrics/face-comparator':{compareEnrolledFaces:async()=>cfg.provider,faceComparisonConfigured:()=>cfg.providerConfigured}
  }
  const pre=transpile('app/api/pre-register/route.ts',mocks)
  const gate=transpile('app/api/security/gate/route.ts',mocks)
@@ -198,7 +206,7 @@ test('guardian requires biometric comparison, manual review and authorized detai
  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,200)
  assert.equal(x.tables.visits.length,1)
  assert.equal(x.tables.visits[0].status,'INSIDE')
- assert.deepEqual(x.cfg.calls,['consume_phone_verification','admit_pre_registration'])
+ assert.equal(JSON.stringify(x.cfg.calls),JSON.stringify(['admit_pre_registration']))
 });
 test('guardian data mismatch cannot be approved, even with a saved QR',async()=>{
  const x=setup({guardian:true,match:false})
@@ -208,7 +216,9 @@ test('guardian data mismatch cannot be approved, even with a saved QR',async()=>
  assert.equal(p.status,'NEEDS_REVIEW')
  assert.equal(p.guardian_details_status,'MISMATCH')
  assert.equal(x.tables.visits.length,0)
- assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,409)
+ const blocked=await x.gate.POST(x.request({token:p.public_token,action:'approve'}))
+ assert.equal(blocked.status,403)
+ assert.ok(blocked.body.blockers.some(b=>/administrator must correct/.test(b)))
  assert.equal(x.tables.visits.length,0)
 });
 test('provider biometrics NO_MATCH blocks admission and creates review case',async()=>{
@@ -218,9 +228,86 @@ test('provider biometrics NO_MATCH blocks admission and creates review case',asy
  assert.equal(result.status,200)
  assert.equal(result.body.status,'NO_MATCH')
  assert.equal(p.status,'NEEDS_REVIEW')
- assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,409)
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,403)
  assert.equal(x.tables.visits.length,0)
  assert.equal(x.tables.security_incidents.length,1)
+});
+test('beta #7: with no face-comparison provider, a correct guardian registers and is admitted after side-by-side review',async()=>{
+ const x=setup({guardian:true,provider:false})
+ for(const purpose of ['Visit Student','Child Emergency']){
+  x.cfg.proofUsed=false
+  const registered=await x.register({...x.defaultForm,purpose})
+  assert.equal(registered.status,201,purpose)
+  const p=registered.record
+  assert.equal(p.status,'PRE_REGISTERED')
+  assert.equal(p.guardian_details_status,'MATCH')
+  assert.equal(p.biometric_status,'NOT_REQUIRED','no impossible automated match is demanded')
+  const compare=await x.gate.POST(x.request({token:p.public_token,action:'compare-face'}))
+  assert.equal(compare.status,400,'comparison is not offered without a provider')
+  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED',referenceReviewed:false}))).status,422)
+  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED',referenceReviewed:true}))).status,200)
+  const approved=await x.gate.POST(x.request({token:p.public_token,action:'approve'}))
+  assert.equal(approved.status,200,JSON.stringify(approved.body))
+ }
+ assert.equal(x.tables.visits.length,2)
+});
+test('beta #2: admin corrects a Needs Review registration, it re-verifies, and the gate can then approve it',async()=>{
+ const x=setup({guardian:true,match:false,provider:false})
+ const p=(await x.register(x.defaultForm)).record
+ assert.equal(p.status,'NEEDS_REVIEW')
+ const lookup=await x.gate.GET(x.request(null,{id:p.id}))
+ assert.equal(lookup.status,200,'queue items open by record id')
+ assert.ok(lookup.body.registration.blockers.length>0)
+ assert.equal(JSON.stringify(lookup.body.registration.mismatchedFields),'["Student name"]')
+ assert.equal(lookup.body.registration.photoUrl,'/api/staff/visitor-photo?pr='+p.id)
+ // Guards cannot rewrite registration details.
+ const guard=await x.gate.POST(x.request({token:p.public_token,action:'correct-details',note:'typo',fields:{studentName:'Registered Child'}}))
+ assert.equal(guard.status,403)
+ x.cfg.role='ADMIN'
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'correct-details',fields:{studentName:'Registered Child'}}))).status,400,'note required')
+ const wrong=await x.gate.POST(x.request({token:p.public_token,action:'correct-details',note:'Checked with parent',fields:{studentName:'Still Wrong'}}))
+ assert.equal(wrong.status,200)
+ assert.equal(wrong.body.guardianMatched,false)
+ assert.equal(p.status,'NEEDS_REVIEW','a correction that still mismatches keeps the flag')
+ const fixed=await x.gate.POST(x.request({token:p.public_token,action:'correct-details',note:'Checked with parent',fields:{studentName:'Registered Child'}}))
+ assert.equal(fixed.status,200)
+ assert.equal(fixed.body.flagCleared,true)
+ assert.equal(p.status,'PRE_REGISTERED')
+ assert.equal(p.guardian_details_status,'MATCH')
+ assert.ok(x.tables.audit_logs.some(a=>a.action==='REGISTRATION_CORRECTED'&&a.metadata.fields.includes('student_full_name')))
+ x.cfg.role='SECURITY'
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED',referenceReviewed:true}))).status,200)
+ const approved=await x.gate.POST(x.request({token:p.public_token,action:'approve'}))
+ assert.equal(approved.status,200,JSON.stringify(approved.body))
+ assert.equal(x.tables.visits.length,1)
+});
+test('beta #2: admin can clear a photo-referral flag with a note; the guard must re-check the photo before entry',async()=>{
+ const x=setup({guardian:false})
+ const p=(await x.register(x.defaultForm)).record
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'FAILED'}))).status,200)
+ assert.equal(p.status,'NEEDS_REVIEW')
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'resolve-review',note:'ok'}))).status,403,'guard cannot clear')
+ x.cfg.role='ADMIN'
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'resolve-review'}))).status,400,'note required')
+ const cleared=await x.gate.POST(x.request({token:p.public_token,action:'resolve-review',note:'Visitor re-photographed at office; identity confirmed'}))
+ assert.equal(cleared.status,200)
+ assert.equal(p.status,'PRE_REGISTERED')
+ assert.equal(p.photo_review_status,'PENDING')
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,403,'photo must be re-checked')
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED'}))).status,200)
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,200)
+});
+test('beta #10: missing stored photograph is reported, blocks photo check and entry, never silently passes',async()=>{
+ const x=setup({guardian:false})
+ const p=(await x.register(x.defaultForm)).record
+ p.visitor_photo_path=null // e.g. upload lost or record created before photos were stored
+ const lookup=await x.gate.GET(x.request(null,{token:p.public_token}))
+ assert.equal(lookup.body.registration.photoAvailable,false)
+ assert.equal(lookup.body.registration.photoUrl,null)
+ assert.ok(lookup.body.registration.blockers.some(b=>/Visual identity verification cannot be completed/.test(b)))
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED'}))).status,422)
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,403)
+ assert.equal(x.tables.visits.length,0)
 });
 test('unverified security login cannot look up private guardian identity',async()=>{
  const x=setup()
@@ -230,12 +317,10 @@ test('unverified security login cannot look up private guardian identity',async(
  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,401)
 });
 
-test('missing or reused SMS proof cannot create a second visitor pre-registration',async()=>{
+test('SMS codes are retired: registration needs no verification token and never calls the SMS proof RPC',async()=>{
  const x=setup({guardian:false})
- const unverified=await x.register({...x.defaultForm,verificationToken:''})
- assert.equal(unverified.status,403)
- assert.equal(x.tables.pre_registrations.length,0)
- assert.equal((await x.register(x.defaultForm)).status,201)
- assert.equal((await x.register(x.defaultForm)).status,403)
+ const r=await x.register({...x.defaultForm,verificationToken:undefined})
+ assert.equal(r.status,201)
  assert.equal(x.tables.pre_registrations.length,1)
+ assert.ok(!x.cfg.calls.includes('consume_phone_verification'))
 });

@@ -180,16 +180,26 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
     }
     const url = URL.createObjectURL(file)
     try {
-      const image = new Image()
-      image.src = url
-      await image.decode()
+      // Phone photos often store rotation in EXIF. Decode with the orientation applied so a
+      // portrait selfie is not saved sideways or upside down (beta #1).
+      let source: CanvasImageSource, width: number, height: number
+      if (typeof createImageBitmap === "function") {
+        const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" })
+        source = bitmap; width = bitmap.width; height = bitmap.height
+      } else {
+        const image = new Image()
+        image.style.imageOrientation = "from-image"
+        image.src = url
+        await image.decode()
+        source = image; width = image.naturalWidth; height = image.naturalHeight
+      }
       const canvas = document.createElement("canvas")
       canvas.width = 480
       canvas.height = 480
       const ctx = canvas.getContext("2d")
       if (!ctx) throw new Error("Image conversion failed.")
-      const side = Math.min(image.naturalWidth, image.naturalHeight)
-      ctx.drawImage(image, (image.naturalWidth-side)/2, (image.naturalHeight-side)/2, side, side, 0, 0, 480, 480)
+      const side = Math.min(width, height)
+      ctx.drawImage(source, (width-side)/2, (height-side)/2, side, side, 0, 0, 480, 480)
       countdownRef.current?.dispose()
       countdownRef.current = null
       setCountdown(0)
@@ -226,7 +236,10 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
         {loading ? "Starting camera and face scanner…" : message}
       </div>
       <div className="relative overflow-hidden rounded-[24px] border-2 border-primary-700 bg-gray-950 aspect-square w-full max-w-[440px] mx-auto shadow-xl">
-        <video ref={videoRef} muted autoPlay playsInline
+        {/* Front-camera preview is mirrored like a selfie (beta #1): moving left moves the image
+            left, which the head-turn prompts rely on. The captured JPEG is drawn from the raw,
+            un-mirrored frame, so the stored photo shows the visitor as the guard sees them. */}
+        <video ref={videoRef} muted autoPlay playsInline style={{ transform: "scaleX(-1)" }}
           className={"h-full w-full object-cover " + (capturedPhoto ? "hidden" : "")} />
         {capturedPhoto ? <img src={capturedPhoto} alt="Visitor photo preview" className="absolute inset-0 w-full h-full object-cover" /> :
           <div className="pointer-events-none absolute inset-[12%] rounded-2xl border-2 border-dashed border-white/70" />}
@@ -246,6 +259,7 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
       {capturedPhoto ? (
         <div className="space-y-3">
           <p className="text-sm text-gray-700">{manualReview ? "Manual photo review required" : "Motion prompts completed; manual identity review still required"}</p>
+          <p className="text-xs text-gray-500">The saved photo is shown the way security will see you (not mirrored like the camera preview).</p>
           <div className="flex gap-3">
             <button type="button" onClick={retake} className="flex-1 rounded-lg bg-gray-200 text-gray-800 py-3 font-semibold">Retake</button>
             <button type="button" onClick={() => callbacksRef.current.onSuccess(capturedPhoto)}

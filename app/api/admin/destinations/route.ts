@@ -65,16 +65,27 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  const { id, active, map_x, map_y } = await request.json()
+  const { id, active, map_x, map_y, description, landmark } = await request.json()
 
-  if (!id) {
+  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
     return NextResponse.json({ error: "Missing id" }, { status: 400 })
   }
 
   const update: Record<string, unknown> = {}
-  if (active !== undefined) update.active = active
+  if (active !== undefined) update.active = active === true
   if (map_x !== undefined) update.map_x = map_x
   if (map_y !== undefined) update.map_y = map_y
+  // Building notes shown to visitors when they choose this destination during pre-registration.
+  for (const [key, value, max] of [["description", description, 1000], ["landmark", landmark, 300]] as const) {
+    if (value === undefined) continue
+    if (value !== null && typeof value !== "string") {
+      return NextResponse.json({ error: `Invalid ${key}` }, { status: 400 })
+    }
+    const text = typeof value === "string" ? value.trim() : ""
+    if (text.length > max) return NextResponse.json({ error: `${key} is too long (max ${max} characters)` }, { status: 400 })
+    update[key] = text || null
+  }
+  if (!Object.keys(update).length) return NextResponse.json({ error: "Nothing to update" }, { status: 400 })
 
   const { error } = await supabase.from("destinations").update(update).eq("id", id)
 

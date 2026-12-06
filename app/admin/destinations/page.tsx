@@ -112,9 +112,16 @@ export default function DestinationsPage() {
     }
   }
 
+  const [pinDescription, setPinDescription] = useState("")
+  const [pinLandmark, setPinLandmark] = useState("")
+  const [pinMessage, setPinMessage] = useState<string | null>(null)
+
   const openPinMap = (d: Destination) => {
     setPinningId(d.id)
     setPinCoords(d.map_x !== null && d.map_y !== null ? { x: d.map_x, y: d.map_y } : null)
+    setPinDescription(d.description || "")
+    setPinLandmark(d.landmark || "")
+    setPinMessage(null)
   }
 
   const handleMapClick = (e: React.MouseEvent<HTMLImageElement>) => {
@@ -132,20 +139,24 @@ export default function DestinationsPage() {
   }
 
   const handleSavePin = async (id: string) => {
-    if (!pinCoords) return
     setUpdating(id)
+    setPinMessage(null)
     try {
       const res = await fetch("/api/admin/destinations", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, map_x: pinCoords.x, map_y: pinCoords.y }),
+        body: JSON.stringify({
+          id, description: pinDescription, landmark: pinLandmark,
+          ...(pinCoords ? { map_x: pinCoords.x, map_y: pinCoords.y } : {}),
+        }),
       })
 
       if (res.ok) {
         setPinningId(null)
         await fetchDestinations()
       } else {
-        alert("Failed to save location")
+        const data = await res.json().catch(() => ({}))
+        setPinMessage(data.error || "Failed to save location and building notes")
       }
     } finally {
       setUpdating(null)
@@ -293,6 +304,9 @@ export default function DestinationsPage() {
                     <p className="text-sm text-gray-500">
                       {[d.building, d.floor, d.room].filter(Boolean).join(" · ") || "No location details"}
                     </p>
+                    <p className="text-xs text-gray-500 mt-1 break-words">
+                      {d.description ? "Visitor note: " + d.description : "No visitor note yet — add one under Pin Location & Notes"}
+                    </p>
                     <p className="text-xs mt-1">
                       {d.map_x !== null && d.map_y !== null ? (
                         <span className="text-green-700">📍 Location pinned</span>
@@ -306,7 +320,7 @@ export default function DestinationsPage() {
                       onClick={() => (pinningId === d.id ? setPinningId(null) : openPinMap(d))}
                       className="px-3 py-1 text-sm border border-primary-300 text-primary-700 rounded-lg hover:bg-primary-50 transition"
                     >
-                      {pinningId === d.id ? "Close Map" : "Pin Location"}
+                      {pinningId === d.id ? "Close Map" : "Pin Location & Notes"}
                     </button>
                     <span
                       className={`px-3 py-1 rounded-full text-xs font-semibold ${
@@ -356,12 +370,36 @@ export default function DestinationsPage() {
                       </p>
                       <button
                         onClick={() => handleSavePin(d.id)}
-                        disabled={updating === d.id || !pinCoords}
+                        disabled={updating === d.id}
                         className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition disabled:opacity-50 text-sm font-semibold"
                       >
-                        {updating === d.id ? "Saving..." : "Save Location"}
+                        {updating === d.id ? "Saving..." : "Save Location & Notes"}
                       </button>
                     </div>
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      <label className="block text-sm font-medium text-gray-700 sm:col-span-2">
+                        Building description (shown to visitors when they choose this destination)
+                        <textarea
+                          value={pinDescription}
+                          onChange={(e) => setPinDescription(e.target.value)}
+                          maxLength={1000}
+                          rows={3}
+                          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-[16px]"
+                          placeholder="e.g. Grade 7 classrooms, 2nd floor. Faculty room is beside the stairs."
+                        />
+                      </label>
+                      <label className="block text-sm font-medium text-gray-700 sm:col-span-2">
+                        Landmark
+                        <input
+                          value={pinLandmark}
+                          onChange={(e) => setPinLandmark(e.target.value)}
+                          maxLength={300}
+                          className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-[16px]"
+                          placeholder="e.g. Beside the covered court"
+                        />
+                      </label>
+                    </div>
+                    {pinMessage && <p role="alert" className="mt-2 text-sm text-red-700">{pinMessage}</p>}
                   </div>
                 )}
               </div>

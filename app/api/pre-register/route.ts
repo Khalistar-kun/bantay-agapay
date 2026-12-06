@@ -1,10 +1,10 @@
 import { NextRequest,NextResponse } from 'next/server'
-import { randomBytes,randomUUID,createHmac } from 'crypto'
+import { randomBytes,randomUUID } from 'crypto'
 import { schoolDb,denyCrossOrigin,noStore,consentNotice,safeText,qrTokenPattern,resolveAuthorizedGuardian } from '@/lib/server/client-compliance-db'
 import { PHONE,PURPOSES,VISITOR_TYPES,requiresGuardianCheck,validDate,parsePhoto,UUID } from '@/lib/client-compliance'
 import { consumeRateLimit } from '@/lib/server/rate-limit'
-import { smsGatewayConfigured } from '@/lib/server/sms-gateway'
 import {locationSessionCookie} from '@/lib/server/location-session'
+import { faceComparisonConfigured } from '@/lib/biometrics/face-comparator'
 
 export const dynamic='force-dynamic'
 
@@ -45,14 +45,16 @@ export async function POST(req:NextRequest){
     if(!fullName||typeof contactNumber!=='string'||!PHONE.test(contactNumber)||
       !VISITOR_TYPES.includes(visitorType)||!PURPOSES.includes(purpose)||
       !UUID.test(destinationId)||body.privacyConsent!==true)
-      return NextResponse.json({error:'Complete all required registration information'},{status:400})
+      return NextResponse.json({error:!VISITOR_TYPES.includes(visitorType)
+        ?'Choose a visitor type: Parent, Guardian, Guest or Alumni'
+        :'Complete all required registration information'},{status:400})
     const detail=purpose==='Other'?safeText(purposeOther,3,180):purpose
     if(!detail)return NextResponse.json({error:'Please specify your purpose of visit'},{status:400})
     const photo=parsePhoto(body.facePhoto)
     if(!photo)return NextResponse.json({error:'A valid face JPEG is required'},{status:400})
     const guardianVisit=requiresGuardianCheck(visitorType,purpose)
     if(guardianVisit && visitorType!=='Parent' && visitorType!=='Guardian')
-      return NextResponse.json({error:'Select Parent or Guardian for a student-related visit'},{status:400})
+      return NextResponse.json({error:'For "Visit Student" or "Child Emergency", choose Parent or Guardian as your visitor type'},{status:400})
     let birthDate:string|null=null,address:string|null=null,studentName:string|null=null
     let grade:string|null=null,section:string|null=null
     if(guardianVisit){
@@ -64,13 +66,8 @@ export async function POST(req:NextRequest){
       if(!validDate(birthDate)||!address||!studentName||!grade||!section)
         return NextResponse.json({error:'Guardian and student details are required'},{status:400})
     }
-    // The browser cannot bypass mandatory phone verification.
-    const verificationToken=body.verificationToken
-    if(typeof verificationToken!=='string'||!/^[a-f0-9]{64}$/.test(verificationToken))
-      return NextResponse.json({error:'Verify your mobile number by SMS before registering.'},{status:403,headers:noStore})
-    const otpSecret=process.env.BA_OTP_HMAC_SECRET||''
-    if(!smsGatewayConfigured()||otpSecret.length<32)
-      return NextResponse.json({error:'School SMS verification is unavailable. Contact school security.'},{status:503,headers:noStore})
+    // SMS one-time-code verification was retired (school decision, 2026-12-06). Abuse is
+    // bounded by the rate limits below; identity is established at the gate by the guard.
     try{
       const allowed=await consumeRateLimit(req,'prereg-ip','new',12,3600)
       if(!allowed)return NextResponse.json({error:'Registration rate limit reached. Ask school security for assistance.'},{status:429})
@@ -99,15 +96,6 @@ export async function POST(req:NextRequest){
       guardianId=result.guardianId
       studentId=result.studentId
     }
-    // Bind the verified SMS to this number; atomic use prevents replay/races.
-    // We consume only after checking form, guardian, destination and abuse limits.
-    const proofHash=createHmac('sha256',otpSecret).update('proof|'+verificationToken).digest('hex')
-    const phoneHash=createHmac('sha256',otpSecret).update('phone|'+contactNumber).digest('hex')
-    const {data:proofValid,error:proofError}=await db.rpc('consume_phone_verification',{
-      p_proof_hash:proofHash,p_phone_hash:phoneHash
-    })
-    if(proofError)return NextResponse.json({error:'Phone verification service unavailable. Contact the school.'},{status:503,headers:noStore})
-    if(proofValid!==true)return NextResponse.json({error:'Phone verification expired, mismatched, or already used. Request a new SMS code.'},{status:403,headers:noStore})
     const id=randomUUID(),token=randomBytes(16).toString('hex')
     const referenceNumber='B'+randomBytes(4).toString('hex').toUpperCase()
     const photoPath='pre-register/'+id+'/'+randomBytes(8).toString('hex')+'.jpg'
@@ -123,7 +111,9 @@ export async function POST(req:NextRequest){
       guardian_birth_date:birthDate,guardian_address:address,student_full_name:studentName,
       student_grade:grade,student_section:section,guardian_id:guardianId,student_id:studentId,
       guardian_details_status:detailsStatus,status,photo_review_status:'PENDING',
-      biometric_status:guardianVisit?'PENDING':'NOT_REQUIRED',
+      // Without a contracted comparison provider an automated MATCH is impossible; the guard's
+      // side-by-side review of the enrolled reference photo is then the required identity check.
+      biometric_status:guardianVisit&&faceComparisonConfigured()?'PENDING':'NOT_REQUIRED',
       privacy_acknowledged_at:new Date().toISOString()
     })
     if(saveError){
@@ -131,7 +121,7 @@ export async function POST(req:NextRequest){
       return NextResponse.json({error:'Unable to save pre-registration'},{status:500})
     }
     // Never expose whether a student's information matched in public responses.
-    // The location cookie is issued ONLY after SMS-bound registration succeeds.
+    // The location cookie is issued ONLY after registration succeeds; the QR token alone never suffices.
     // This grants no tracking consent; it merely protects a future opt-in.
     const response=NextResponse.json({
       token,referenceNumber,status:'PRE_REGISTERED',notice:consentNotice()

@@ -3,7 +3,7 @@ import { z } from "zod"
 export const visitorRegistrationSchema = z.object({
   fullName: z.string().min(2, "Full name is required").max(100),
   contactNumber: z.string().min(7, "Valid contact number is required").max(20),
-  visitorType: z.enum(["Parent", "Alumni", "Guest", "Supplier", "Government", "Other"]),
+  visitorType: z.enum(["Parent", "Guardian", "Guest", "Alumni"]),
   purpose: z.string().min(3, "Purpose is required").max(200),
   destinationId: z.string().min(1, "Destination is required"),
 })

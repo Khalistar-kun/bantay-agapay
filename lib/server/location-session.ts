@@ -6,7 +6,9 @@ const pattern=/^[a-f0-9]{32}$/i
 const ttlSeconds=72*3600
 
 function signingKey(){
-  const key=process.env.BA_OTP_HMAC_SECRET||''
+  // BA_OTP_HMAC_SECRET is optional since SMS codes were retired; reuse the rate-limit secret.
+  // The 'bantay-location-session-v1' prefix keeps these signatures distinct from rate-limit keys.
+  const key=process.env.BA_OTP_HMAC_SECRET||process.env.BA_RATE_LIMIT_SECRET||''
   if(key.length<32)throw Error('Visitor device verification is not configured')
   return key
 }
@@ -14,7 +16,7 @@ function signature(token:string,exp:number){
   return crypto.createHmac('sha256',signingKey())
     .update('bantay-location-session-v1|'+token+'|'+exp).digest('hex')
 }
-/** This session is minted only after successful OTP-bound registration.
+/** This session is minted only after a successful registration.
  * The public QR token alone must NEVER authorize geolocation mutation.
  */
 export function locationSessionCookie(token:string){

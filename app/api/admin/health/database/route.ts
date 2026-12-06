@@ -21,8 +21,7 @@ function configurationReadiness():Readiness{
   const locationMissing:string[]=[]
   const present=(key:string,min:number)=>Boolean((process.env[key]||"").length>=min)
   if(!present("BA_RATE_LIMIT_SECRET",32))registrationMissing.push("BA_RATE_LIMIT_SECRET")
-  if(!present("BA_OTP_HMAC_SECRET",32))registrationMissing.push("BA_OTP_HMAC_SECRET")
-  if(!present("BA_OTP_HMAC_SECRET",32))locationMissing.push("BA_OTP_HMAC_SECRET (verified browser location signing)")
+  if(!present("BA_OTP_HMAC_SECRET",32)&&!present("BA_RATE_LIMIT_SECRET",32))locationMissing.push("BA_RATE_LIMIT_SECRET (browser location signing)")
   if(!present("BA_OTP_HMAC_SECRET",32))smsMissing.push("BA_OTP_HMAC_SECRET")
   if(!present("TEXTBEE_API_KEY",24))smsMissing.push("TEXTBEE_API_KEY")
   if(!/^[a-zA-Z0-9_-]{8,64}$/.test(process.env.TEXTBEE_DEVICE_ID||""))smsMissing.push("TEXTBEE_DEVICE_ID")
@@ -35,8 +34,9 @@ function configurationReadiness():Readiness{
   if(!process.env.BA_FACE_MIN_CONFIDENCE||!Number.isFinite(threshold)||threshold<0.9||threshold>0.9999)
     faceMissing.push("BA_FACE_MIN_CONFIDENCE")
   return {
-    registration:{configured:registrationMissing.length===0&&smsMissing.length===0,
-      missing:[...new Set([...registrationMissing,...smsMissing])]},
+    // SMS verification is retired; it no longer gates registration readiness.
+    registration:{configured:registrationMissing.length===0,
+      missing:registrationMissing},
     sms:{configured:smsMissing.length===0,missing:smsMissing},
     guardianFaceComparison:{configured:faceMissing.length===0,missing:faceMissing},
     locationTracking:{configured:locationMissing.length===0,missing:locationMissing},
@@ -96,7 +96,6 @@ export async function GET() {
     // Configuration is not "ready" if a required migrated table cannot be queried.
     if(checks[0].error)result.readiness.registration.missing.push("destinations table")
     if(checks[1].error)result.readiness.registration.missing.push("auth_rate_limits table (migration 10)")
-    if(checks[3].error)result.readiness.registration.missing.push("visitor_phone_verifications table (migration 13)")
     result.readiness.registration.configured =
       result.readiness.registration.configured &&
       !checks[0].error&&!checks[1].error&&!checks[3].error

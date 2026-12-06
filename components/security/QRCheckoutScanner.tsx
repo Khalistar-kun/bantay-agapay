@@ -15,7 +15,8 @@ export function QRCheckoutScanner({
   const [error,setError]=useState("")
   const [processing,setProcessing]=useState(false)
   const [scannedToken,setScannedToken]=useState("")
-  const [visitorPreview,setVisitorPreview]=useState<{visitorName:string;reference:string}|null>(null)
+  const [photoFailed,setPhotoFailed]=useState(false)
+  const [visitorPreview,setVisitorPreview]=useState<{visitorName:string;reference:string;photoUrl:string|null}|null>(null)
 
   useEffect(()=>{
     let active=true
@@ -72,12 +73,14 @@ export function QRCheckoutScanner({
     pausedRef.current=false
     setScannedToken("")
     setVisitorPreview(null)
+    setPhotoFailed(false)
     setProcessing(false)
     setError("")
   }
   async function prepareCheckout(token:string){
     setScannedToken(token)
     setVisitorPreview(null)
+    setPhotoFailed(false)
     setProcessing(true)
     setError("")
     try{
@@ -86,7 +89,7 @@ export function QRCheckoutScanner({
       })
       const body=await response.json()
       if(!response.ok||!body.eligible)throw Error(body.error||"Cannot verify checked-in visitor")
-      setVisitorPreview({visitorName:body.visitorName,reference:body.reference})
+      setVisitorPreview({visitorName:body.visitorName,reference:body.reference,photoUrl:typeof body.photoUrl==="string"?body.photoUrl:null})
     }catch(e){
       setError(e instanceof Error?e.message:"Visitor checkout identity is unavailable. Scan again.")
     }finally{setProcessing(false)}
@@ -127,6 +130,12 @@ export function QRCheckoutScanner({
       {scannedToken?<section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
         <h3 className="font-bold text-amber-950">QR detected · Confirmation required</h3>
         {visitorPreview?<div className="rounded-lg bg-white p-3">
+          {visitorPreview.photoUrl&&!photoFailed
+            // eslint-disable-next-line @next/next/no-img-element
+            ?<img src={visitorPreview.photoUrl} alt={"Registered photo of "+visitorPreview.visitorName}
+                onError={()=>setPhotoFailed(true)} className="mb-3 aspect-square w-full max-w-[220px] rounded-xl border-2 border-[#82172a] object-cover"/>
+            :<p role="alert" className="mb-3 rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-950">
+               Registered photo unavailable — visual identity verification cannot be completed.</p>}
           <p className="text-xs font-bold uppercase text-gray-500">Checked-in visitor</p>
           <strong className="mt-1 block break-words text-base text-[#82172a]">{visitorPreview.visitorName}</strong>
           <p className="mt-1 text-sm text-gray-700">Reference: {visitorPreview.reference}</p>

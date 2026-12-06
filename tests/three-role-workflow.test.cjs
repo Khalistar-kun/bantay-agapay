@@ -125,7 +125,9 @@ test('active QR pass has opt-in location and legacy QR cannot write coordinates'
 test('gate pending queue excludes expired QR passes and displays fetch failures',()=>{
   const api=read('app/api/security/gate/route.ts')
   const ui=read('app/security/gate/page.tsx')
-  assert.match(api,/\.gte\('expires_at',new Date\(\)\.toISOString\(\)\)/)
+  // Valid passes only; flagged (NEEDS_REVIEW) ones stay visible for 7 days so admins can resolve them.
+  assert.match(api,/and\(status\.eq\.PRE_REGISTERED,expires_at\.gte\.\$\{now\}\)/)
+  assert.match(api,/and\(status\.eq\.NEEDS_REVIEW,submitted_at\.gte\.\$\{weekAgo\}\)/)
   assert.match(ui,/setPendingError/)
   assert.match(ui,/Search pending visitors/)
   assert.match(ui,/Last updated/)
@@ -141,4 +143,15 @@ test('security personnel map is read-only and only draws published routes',()=>{
   assert.match(page,/No published walking path/)
   assert.match(page,/Open QR & Identity Verification/)
   assert.match(dash,/href="\/security\/wayfinding"/)
+})
+
+test('SMS one-time codes are retired from visitor registration',()=>{
+  const page=read('app/pre-register/page.tsx')
+  const api=read('app/api/pre-register/route.ts')
+  assert.doesNotMatch(page,/returning\/otp|verificationToken|Send Free SMS Code/)
+  assert.doesNotMatch(api,/consume_phone_verification|BA_OTP_HMAC_SECRET|smsGatewayConfigured/)
+  assert.ok(!fs.existsSync(path.join(__dirname,'..','app/api/returning/otp/route.ts')))
+  // Abuse limits stay in place without SMS.
+  assert.match(api,/consumeRateLimit\(req,'prereg-ip'/)
+  assert.match(api,/consumeRateLimit\(req,'prereg-phone'/)
 })

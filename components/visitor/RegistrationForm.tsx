@@ -93,12 +93,10 @@ export function RegistrationForm({ onNext }: { onNext: (data: VisitorRegistratio
           className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
         >
           <option value="">Select visitor type</option>
-          <option value="Parent">Parent / Guardian</option>
+          <option value="Parent">Parent</option>
+          <option value="Guardian">Guardian</option>
           <option value="Alumni">Alumni</option>
           <option value="Guest">Guest</option>
-          <option value="Supplier">Supplier / Contractor</option>
-          <option value="Government">Government / Official Visitor</option>
-          <option value="Other">Other</option>
         </select>
         {errors.visitorType && <p className="text-red-500 text-sm mt-1">{errors.visitorType.message}</p>}
       </div>

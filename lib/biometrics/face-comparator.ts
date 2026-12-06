@@ -26,6 +26,18 @@ function trustedProvider(url:string):URL|null {
     return endpoint
   }catch{return null}
 }
+/**
+ * True only when a school-contracted comparison provider is fully configured.
+ * When false, child-related visits rely on the guard's documented side-by-side
+ * review of the enrolled reference photo instead of an automated match that can
+ * never succeed (previously this blocked every Visit Student/Child Emergency entry).
+ */
+export function faceComparisonConfigured():boolean {
+  const threshold=Number(process.env.BA_FACE_MIN_CONFIDENCE||'')
+  return Boolean(trustedProvider(process.env.BA_FACE_COMPARISON_URL||''))&&
+    (process.env.BA_FACE_COMPARISON_SECRET||'').length>=24&&
+    Number.isFinite(threshold)&&threshold>=0.9&&threshold<=0.9999
+}
 export async function compareEnrolledFaces(live:Buffer,reference:Buffer):Promise<FaceComparison> {
   const refused:FaceComparison={status:'ERROR',confidence:null,modelVersion:null}
   if(live.length<100||live.length>1_000_000||reference.length<100||reference.length>1_000_000)

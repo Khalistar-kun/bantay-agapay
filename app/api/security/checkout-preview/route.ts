@@ -22,6 +22,8 @@ export async function GET(req:NextRequest){
       return NextResponse.json({error:"Visitor identity record incomplete. Use the main gate review."},{status:503,headers:noStore})
     return NextResponse.json({
       eligible:true,visitorName:person.full_name,reference:visit.reference_number,
+      // Same photograph that was verified at entry, resolved from this exact visit record.
+      photoUrl:"/api/staff/visitor-photo?visit="+visit.id,
       notice:"Check the person's identity and actual departure before recording checkout. This is never a child-release authorization."
     },{headers:noStore})
   }catch{

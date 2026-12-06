@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react"
 import Link from "next/link"
 import { QRCheckoutScanner } from "@/components/security/QRCheckoutScanner"
+import { VisitorPhoto } from "@/components/staff/VisitorPhoto"
 
 interface InsideVisitor {
   id: string
@@ -243,8 +244,9 @@ export default function CurrentlyInsidePage() {
           <div className="grid gap-4">
             {matchingVisitors.map((v) => (
               <div key={v.id} className="bg-white rounded-lg shadow-md">
-                <div className="p-6 flex items-center justify-between">
-                  <div>
+                <div className="p-6 flex items-center justify-between gap-4">
+                  <VisitorPhoto size="medium" src={"/api/staff/visitor-photo?visit="+encodeURIComponent(v.id)} alt={"Registered photo of "+v.full_name}/>
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-3 mb-2">
                       <span className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-semibold">
                         {v.reference_number}
