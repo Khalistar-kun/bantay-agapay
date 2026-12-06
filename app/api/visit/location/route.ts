@@ -94,7 +94,7 @@ export async function POST(req:NextRequest){
       Math.abs(Date.now()-measuredAt)>30_000)
       return result({error:'GPS reading is invalid, too old or insufficiently accurate'},422)
 
-    const allowed=await consumeRateLimit(req,'location-update',token,240,3600)
+    const allowed=await consumeRateLimit(req,'location-update',token,480,3600)
     if(!allowed)return result({error:'Location update limit reached. Contact security.'},429)
 
     const {data:current,error:readError}=await db.from('visits')

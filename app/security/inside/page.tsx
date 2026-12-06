@@ -15,7 +15,7 @@ interface InsideVisitor {
   location_updated_at: string | null
   location_accuracy_m: number | null
   location_age_seconds: number | null
-  location_status: "SHARING_ACTIVE"|"DELAYED"|"STALE"|"NOT_SHARED"|"LOW_ACCURACY"|"WAITING_FOR_GPS"
+  location_status: "SHARING_ACTIVE"|"DELAYED"|"LAST_KNOWN"|"STALE"|"NOT_SHARED"|"LOW_ACCURACY"|"WAITING_FOR_GPS"
   full_name: string
   contact_number: string
   destination_name: string
@@ -60,7 +60,7 @@ export default function CurrentlyInsidePage() {
 
   useEffect(() => {
     fetchInside()
-    const interval=setInterval(()=>{if(!document.hidden&&navigator.onLine)void fetchInside()},15000)
+    const interval=setInterval(()=>{if(!document.hidden&&navigator.onLine)void fetchInside()},10000)
     const onNet=()=>{
       const isOffline=!navigator.onLine
       setOffline(isOffline)
@@ -91,8 +91,9 @@ export default function CurrentlyInsidePage() {
   const accuracyMeters=visitorBeingViewed?.location_accuracy_m??null
   const locationStatus=visitorBeingViewed?.location_status||"NOT_SHARED"
   const isRecentLocation=!offline&&
-    (locationStatus==="SHARING_ACTIVE"||locationStatus==="DELAYED")&&
+    (locationStatus==="SHARING_ACTIVE"||locationStatus==="DELAYED"||locationStatus==="LAST_KNOWN")&&
     latitude!==null&&longitude!==null
+  const lastKnownOnly=locationStatus==="LAST_KNOWN"
   const matchingVisitors=visitors.filter(v=>
     [v.full_name,v.reference_number,v.destination_name,v.purpose]
       .some(value=>String(value||"").toLowerCase().includes(filter.trim().toLowerCase())))
@@ -112,7 +113,7 @@ export default function CurrentlyInsidePage() {
     }).addTo(map)
     markerRef.current=L.marker([latitude as number,longitude as number]).addTo(map)
     accuracyCircleRef.current=L.circle([latitude as number,longitude as number],{
-      radius:accuracyMeters||25,color:"#82172a",fillOpacity:0.12
+      radius:accuracyMeters||25,color:lastKnownOnly?"#6b7280":"#82172a",fillOpacity:0.12,dashArray:lastKnownOnly?"6 6":undefined
     }).addTo(map)
     mapInstanceRef.current=map
     window.requestAnimationFrame(()=>map.invalidateSize())
@@ -129,16 +130,17 @@ export default function CurrentlyInsidePage() {
     const coord:[number,number]=[latitude as number,longitude as number]
     markerRef.current.setLatLng(coord)
     accuracyCircleRef.current?.setLatLng(coord)
+    accuracyCircleRef.current?.setStyle?.({color:lastKnownOnly?"#6b7280":"#82172a",dashArray:lastKnownOnly?"6 6":undefined})
     if(accuracyMeters!==null)accuracyCircleRef.current?.setRadius(accuracyMeters)
     mapInstanceRef.current.panTo(coord,{animate:false})
-  },[latitude,longitude,accuracyMeters,isRecentLocation])
+  },[latitude,longitude,accuracyMeters,isRecentLocation,lastKnownOnly])
 
   const statusLabel=(state:InsideVisitor["location_status"])=>({
-    SHARING_ACTIVE:"Sharing active",DELAYED:"Delayed location",STALE:"Last location is stale",
+    SHARING_ACTIVE:"Sharing live",DELAYED:"Delayed location",LAST_KNOWN:"Not updating — last known position",STALE:"Location too old to show (over 30 min)",
     NOT_SHARED:"Visitor not sharing",LOW_ACCURACY:"GPS accuracy too low",WAITING_FOR_GPS:"Waiting for first GPS fix"
   })[state]
   const canViewPosition=(v:InsideVisitor)=>(
-    (v.location_status==="SHARING_ACTIVE"||v.location_status==="DELAYED")&&
+    (v.location_status==="SHARING_ACTIVE"||v.location_status==="DELAYED"||v.location_status==="LAST_KNOWN")&&
     v.current_latitude!==null&&v.current_longitude!==null
   )
 
@@ -170,6 +172,7 @@ export default function CurrentlyInsidePage() {
   }
 
   const secondsAgo = (iso: string) => Math.max(0,Math.round((Date.now() - new Date(iso).getTime()) / 1000))
+  const ago = (iso: string) => { const s = secondsAgo(iso); return s < 90 ? s + "s" : Math.round(s / 60) + " min" }
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -263,12 +266,12 @@ export default function CurrentlyInsidePage() {
                     <div className="mt-2 space-y-1">
                       <p className={"text-xs font-bold "+(v.location_status==="SHARING_ACTIVE"?
                         "text-emerald-700":v.location_status==="DELAYED"?
-                        "text-amber-700":"text-gray-600")}>
+                        "text-amber-700":v.location_status==="LAST_KNOWN"?"text-orange-700":"text-gray-600")}>
                         📍 {statusLabel(v.location_status)}
                       </p>
                       {v.location_updated_at&&v.location_age_seconds!==null&&
                         <p className="text-xs text-gray-500">
-                          Last confirmed {secondsAgo(v.location_updated_at)}s ago
+                          Last confirmed {ago(v.location_updated_at)} ago
                           {v.location_accuracy_m!==null?
                             " · accuracy ±"+Math.round(v.location_accuracy_m)+" m":""}
                         </p>}
@@ -295,10 +298,15 @@ export default function CurrentlyInsidePage() {
                 {viewingLocationId === v.id && (
                   <div className="px-6 pb-6">
                     {canViewPosition(v) ? (
-                      <div id={`live-map-${v.id}`} className="w-full h-64 rounded-lg border" />
+                      <div className="space-y-2">
+                        {v.location_status==="LAST_KNOWN"&&v.location_updated_at&&<p role="status" className="rounded-lg bg-orange-50 p-3 text-sm text-orange-900">
+                          <strong>Not live.</strong> This is where the visitor's phone was {ago(v.location_updated_at)} ago. Their phone has stopped updating (screen locked, page closed or in the background, or weak signal), so they may have moved.
+                        </p>}
+                        <div id={`live-map-${v.id}`} className="w-full h-64 rounded-lg border" />
+                      </div>
                     ) : (
                       <p role="status" className="text-gray-600 text-sm rounded-lg bg-amber-50 p-3">
-                        No recent consented GPS position is available. The visitor may have stopped sharing,
+                        No consented GPS position from the last 30 minutes is available. The visitor may have stopped sharing,
                         moved indoors, lost network access or left the browser in the background.
                         Contact the visitor or guide them by the approved campus map instead.
                       </p>

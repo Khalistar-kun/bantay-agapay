@@ -37,7 +37,10 @@ test('both visitor scanner views are square and display progress',()=>{
  assert.match(css,/\.face-box\s*>\s*video,\s*\.face-box\s*>\s*img\s*\{[^}]*height:\s*100%/s)
  assert.match(js,/id="face-progress-fill"/)
  assert.match(js,/progress\.percent/)
- assert.match(react,/aspect-square w-full max-w-\[440px\]/)
+ assert.match(react,/aspect-square mx-auto/)
+ // Frame capped to 52vh so the live instruction under it stays on screen (beta feedback).
+ assert.ok(react.includes('min(100%, 440px, 52vh)'))
+ assert.ok(react.indexOf('data-testid="camera-prompt"')>react.indexOf('<video'),'camera prompt renders under the frame')
  assert.match(react,/role="progressbar"/)
 })
 

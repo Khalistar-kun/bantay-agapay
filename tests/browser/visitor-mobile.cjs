@@ -9,21 +9,6 @@ const destinationId='c1d74422-21b1-4834-9a87-10f70ee345c2'
 const token='a'.repeat(32)
 
 async function intercept(page){
- await page.route('**/api/returning/otp',async route=>{
-  if(route.request().method()==='GET'){
-   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
-    verificationRequired:true,freeSmsAvailable:true,manualRegistrationAvailable:false
-   })})
-   return
-  }
-  const request=route.request().postDataJSON()
-  const body=request.action==='request'
-   ?{message:'An SMS verification code was queued.'}
-   :{verified:true,verificationToken:'b'.repeat(64),
-     profile:{fullName:'Fictional Returning Guest',visitorType:'Guest'},
-     notice:'Phone verified. Finish registration within ten minutes.'}
-  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
- })
  await page.route('**/api/client-demo?action=destinations',route=>route.fulfill({
   status:200,contentType:'application/json',
   body:JSON.stringify({destinations:[{
@@ -65,16 +50,23 @@ async function registration(browser,width){
   await page.locator('select').last().selectOption(destinationId)
   await page.locator('input[type="checkbox"]').check()
   await noOverflow(page,'guardian fields '+width)
-  assert.equal(await page.getByRole('button',{name:/Continue to Face Verification/}).isDisabled(),true,
-   'New visitor must verify SMS before face capture')
-  await page.getByRole('button',{name:'Send Free SMS Code'}).click()
-  await page.getByLabel('One-time SMS code').fill('123456')
-  await page.getByRole('button',{name:'Verify SMS Code'}).click()
-  await page.getByText(/Mobile number verified. Complete registration/).waitFor()
+  // SMS one-time codes were retired: no code step before the camera.
+  assert.equal(await page.getByRole('button',{name:'Send Free SMS Code'}).count(),0)
   assert.equal(await page.getByRole('button',{name:/Continue to Face Verification/}).isEnabled(),true)
   await page.getByRole('button',{name:/Continue to Face Verification/}).click()
   await page.getByRole('heading',{name:'Step 2 · Face Verification'}).waitFor({timeout:15000})
   await noOverflow(page,'face capture '+width)
+  // The live camera instruction sits under the frame and must be fully on screen with it.
+  const prompt=page.getByTestId('camera-prompt')
+  await page.waitForFunction(()=>{const t=document.querySelector('[data-testid="camera-prompt"]')?.textContent||'';return t&&!/Starting camera/.test(t)},null,{timeout:60000})
+  await page.waitForTimeout(800) // smooth scroll settles
+  const box=await prompt.boundingBox(), frame=await page.locator('video').boundingBox(), vh=page.viewportSize().height
+  assert.ok(box&&frame,'prompt and frame rendered')
+  assert.ok(box.y>=frame.y+frame.height-2,'prompt is below the camera frame')
+  assert.ok(box.y>=0&&box.y+box.height<=vh,'prompt fully visible at '+width+'px (y='+Math.round(box.y)+', h='+Math.round(box.height)+', viewport '+vh+')')
+  const size=await prompt.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
+  assert.ok(size>=18,'prompt text is large ('+size+'px)')
+  if(process.env.BA_SCREENSHOT_DIR)await page.screenshot({path:process.env.BA_SCREENSHOT_DIR+'/camera-'+width+'.png'})
   assert.equal(errors.length,0,'browser errors: '+errors.join('; '))
   console.log('PASS responsive registration '+width+'px')
  }finally{await page.close()}
@@ -85,42 +77,9 @@ async function returning(browser){
   await intercept(page)
   await page.goto(base+'/pre-register?returning=1',{waitUntil:'domcontentloaded'})
   await page.getByRole('heading',{name:'Returning Visitor',exact:true}).waitFor()
-  await page.getByLabel('Contact Number *').fill('09170000000')
-  await page.getByRole('button',{name:'Send Free SMS Code'}).click()
-  await page.getByText(/An SMS verification code was queued/).waitFor()
-  await page.getByLabel('One-time SMS code').fill('123456')
-  await page.getByRole('button',{name:'Verify SMS Code'}).click()
-  await page.getByText(/Mobile number verified. Complete registration/).waitFor()
-  assert.equal(await page.getByLabel('Full Legal Name *').inputValue(),'Fictional Returning Guest')
-  await page.getByLabel('Contact Number *').fill('09170000001')
-  assert.equal(await page.getByRole('button',{name:/Continue to Face Verification/}).isDisabled(),true,
-   'Editing phone after verification invalidates proof')
-  await noOverflow(page,'returning OTP 375px')
-  console.log('PASS returning visitor OTP UX 375px')
- }finally{await page.close()}
-}
-
-async function unavailableSmsBlocksRegistration(browser){
- const page=await browser.newPage({viewport:{width:375,height:800},isMobile:true,hasTouch:true})
- try{
-  await intercept(page)
-  await page.route('**/api/returning/otp',route=>route.fulfill({
-   status:200,contentType:'application/json',
-   body:JSON.stringify({freeSmsAvailable:false,verificationRequired:true,manualRegistrationAvailable:false})
-  }))
-  await page.goto(base+'/pre-register?returning=1',{waitUntil:'domcontentloaded'})
-  await page.getByRole('heading',{name:'Returning Visitor',exact:true}).waitFor()
-  await page.getByText(/Online registration is paused/).waitFor()
-  assert.equal(await page.getByRole('button',{name:'Send Free SMS Code'}).isDisabled(),true)
-  await page.getByLabel('Full Legal Name *').fill('Returning Fictional Guest')
-  await page.getByLabel('Contact Number *').fill('09170000000')
-  await page.getByLabel('Purpose of Visit *').selectOption('Teacher Appointment')
-  await page.locator('select').last().selectOption(destinationId)
-  await page.locator('input[type="checkbox"]').check()
-  // Fail-closed: the next-step control remains disabled, not clickable.
-  assert.equal(await page.getByRole('button',{name:/Continue to Face Verification/}).isDisabled(),true)
-  await noOverflow(page,'SMS unavailable 375px')
-  console.log('PASS free-only SMS unavailable blocks registration')
+  assert.equal(await page.getByLabel('One-time SMS code').count(),0)
+  await noOverflow(page,'returning 375px')
+  console.log('PASS returning visitor page without SMS 375px')
  }finally{await page.close()}
 }
 
@@ -193,11 +152,10 @@ async function activePassLocation(browser){
  }finally{await context.close()}
 }
 ;(async()=>{
- const browser=await chromium.launch({headless:true})
+ const browser=await chromium.launch({headless:true,...(process.env.BA_BROWSER_CHANNEL?{channel:process.env.BA_BROWSER_CHANNEL}:{}),args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream']})
  try{
   for(const w of [320,375,390,768,1280])await registration(browser,w)
   await returning(browser)
-  await unavailableSmsBlocksRegistration(browser)
   await pendingPass(browser)
   await activePassLocation(browser)
   console.log('All isolated visitor browser checks passed')

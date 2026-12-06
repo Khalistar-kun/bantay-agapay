@@ -54,6 +54,7 @@ function loadScanner(): Promise<ScannerApi> {
 
 export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const sessionRef = useRef<ScannerSession | null>(null)
   const countdownRef = useRef<CountdownSession | null>(null)
@@ -91,6 +92,8 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
         await video.play()
         if (disposed) return
         setCameraAvailable(true)
+        // Bring the camera frame and the instruction under it fully into view (beta: prompt was missed).
+        stageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })
         setMessage("Loading on-device face scanner…")
         const scanner = await loadScanner()
         if (disposed) return
@@ -232,10 +235,10 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
 
   return (
     <section className="space-y-4" aria-label="Visitor face capture">
-      <div role="status" aria-live="polite" className="rounded-lg bg-primary-50 p-4 text-sm font-semibold text-primary-900">
-        {loading ? "Starting camera and face scanner…" : message}
-      </div>
-      <div className="relative overflow-hidden rounded-[24px] border-2 border-primary-700 bg-gray-950 aspect-square w-full max-w-[440px] mx-auto shadow-xl">
+      <div ref={stageRef} className="space-y-3">
+      {/* Frame height is capped so the frame AND the instruction under it fit on a phone screen. */}
+      <div className="relative overflow-hidden rounded-[24px] border-2 border-primary-700 bg-gray-950 aspect-square mx-auto shadow-xl"
+        style={{ width: "min(100%, 440px, 52vh)" }}>
         {/* Front-camera preview is mirrored like a selfie (beta #1): moving left moves the image
             left, which the head-turn prompts rely on. The captured JPEG is drawn from the raw,
             un-mirrored frame, so the stored photo shows the visitor as the guard sees them. */}
@@ -249,8 +252,16 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
         </div>}
       </div>
       <div role="progressbar" aria-label="Face motion scan progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}
-        className="h-2 w-full max-w-[440px] mx-auto overflow-hidden rounded-full bg-primary-100">
+        className="h-2 mx-auto overflow-hidden rounded-full bg-primary-100" style={{ width: "min(100%, 440px, 52vh)" }}>
         <div className="h-full rounded-full bg-primary-700" style={{width: `${percent}%`}} />
+      </div>
+      {/* Live instruction directly under the frame: large, high-contrast, announced to screen readers. */}
+      <div role="status" aria-live="assertive" data-testid="camera-prompt"
+        className={"mx-auto flex min-h-[4.5rem] items-center justify-center rounded-2xl px-4 py-3 text-center text-lg font-bold leading-snug sm:text-xl " +
+          (capturedPhoto ? "bg-emerald-50 text-emerald-900" : ready ? "bg-emerald-700 text-white" : "bg-[#541322] text-white")}
+        style={{ width: "min(100%, 440px)" }}>
+        {loading ? "Starting camera…" : message}
+      </div>
       </div>
       <p className="text-xs text-gray-600">
         This checks face presence and simple movements on your device. It does not identify you or prove liveness.

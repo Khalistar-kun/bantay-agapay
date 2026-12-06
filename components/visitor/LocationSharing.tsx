@@ -21,6 +21,23 @@ export function LocationSharing({token}:{token:string}){
   const active=useRef(false)
   const inflight=useRef(false)
   const lastSent=useRef(0)
+  // Phones suspend web pages when the screen turns off, which stops updates. While the visitor
+  // is actively sharing and the page is visible, ask the browser to keep the screen awake.
+  const wakeLock=useRef<{release:()=>Promise<void>}|null>(null)
+  const [screenAwake,setScreenAwake]=useState(false)
+  const releaseWake=useCallback(()=>{
+    const lock=wakeLock.current;wakeLock.current=null;setScreenAwake(false)
+    if(lock)void lock.release().catch(()=>{})
+  },[])
+  const requestWake=useCallback(async()=>{
+    const nav=navigator as Navigator&{wakeLock?:{request:(t:"screen")=>Promise<{release:()=>Promise<void>;addEventListener:(e:string,f:()=>void)=>void}>}}
+    if(!nav.wakeLock||wakeLock.current||document.hidden)return
+    try{
+      const lock=await nav.wakeLock.request("screen")
+      wakeLock.current=lock;setScreenAwake(true)
+      lock.addEventListener("release",()=>{if(wakeLock.current===lock){wakeLock.current=null;setScreenAwake(false)}})
+    }catch{setScreenAwake(false)}
+  },[])
 
   const locationRequest=useCallback(async(body:Record<string,unknown>)=>{
     const res=await fetch("/api/visit/location",{
@@ -39,7 +56,8 @@ export function LocationSharing({token}:{token:string}){
     }
     if(timerId.current!==null){clearInterval(timerId.current);timerId.current=null}
     setWatching(false)
-  },[])
+    releaseWake()
+  },[releaseWake])
 
   useEffect(()=>{
     let alive=true
@@ -89,7 +107,7 @@ export function LocationSharing({token}:{token:string}){
       setError("The phone reported an old GPS reading. Waiting for a newer fix.")
       return
     }
-    if(Date.now()-lastSent.current<20_000)return
+    if(Date.now()-lastSent.current<10_000)return
     lastSent.current=Date.now()
     inflight.current=true
     void locationRequest({action:"update",latitude,longitude,accuracy:meters,measuredAt})
@@ -116,11 +134,11 @@ export function LocationSharing({token}:{token:string}){
     if(timerId.current!==null)clearInterval(timerId.current)
     timerId.current=setInterval(()=>{
       if(!active.current||document.hidden||inflight.current||
-        Date.now()-lastSent.current<45_000)return
+        Date.now()-lastSent.current<20_000)return
       navigator.geolocation.getCurrentPosition(onFix,()=>setError(
         "No recent phone GPS reading. The guard may see your last position as stale."
       ),{enableHighAccuracy:true,timeout:12000,maximumAge:5000})
-    },30000)
+    },15000)
   },[onFix,stop])
 
   useEffect(()=>{
@@ -128,8 +146,9 @@ export function LocationSharing({token}:{token:string}){
     if(!pageVisible){
       if(watchId.current!==null){navigator.geolocation.clearWatch(watchId.current);watchId.current=null}
       if(timerId.current!==null){clearInterval(timerId.current);timerId.current=null}
-    }else beginWatch()
-  },[pageVisible,beginWatch])
+      releaseWake()
+    }else{beginWatch();void requestWake()}
+  },[pageVisible,beginWatch,releaseWake,requestWake])
 
   async function start(){
     if(busy||watching)return
@@ -149,8 +168,8 @@ export function LocationSharing({token}:{token:string}){
       active.current=true;setRemoteSharing(true);setWatching(true)
       lastSent.current=0
       onFix(position)
-      if(!document.hidden)beginWatch()
-      setNotice("Location sharing enabled for this active campus visit. It pauses in the background.")
+      if(!document.hidden){beginWatch();void requestWake()}
+      setNotice("Location sharing is on. Keep this page open — security stops receiving updates if you lock your phone or switch to another app or tab.")
     }catch(e){
       const code=(e as GeolocationPositionError)?.code
       setError(code===1?"Location permission denied. You can still use the QR and campus map.":
@@ -189,6 +208,9 @@ export function LocationSharing({token}:{token:string}){
       {error&&<p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-900">{error}</p>}
       {notice&&<p role="status" className="mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
       {!pageVisible&&<p className="mt-3 text-sm text-amber-800">Location updates pause while the page is in the background.</p>}
+      {watching&&pageVisible&&<p className="mt-3 rounded-xl bg-blue-50 p-3 text-xs text-blue-900">
+        Keep this page open while walking on campus. {screenAwake?"Your screen will stay on while sharing.":"Your phone may lock the screen; unlock it and return here to resume updates."} Switching apps or tabs pauses sharing.
+      </p>}
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <button type="button" onClick={()=>void start()} disabled={busy||watching}
           className="flex-1 rounded-xl bg-[#82172a] px-4 py-3 text-sm font-bold text-white disabled:opacity-50">

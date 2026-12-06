@@ -54,7 +54,11 @@ test('staff sees coordinates only when recent, consented and accurate',()=>{
   })
   assert.equal(m.visitorLocationPresence(row(10),now).location_status,'SHARING_ACTIVE')
   assert.equal(m.visitorLocationPresence(row(60),now).location_status,'DELAYED')
-  const stale=m.visitorLocationPresence(row(130),now)
+  // Phone paused (screen locked): staff still see where it last was, clearly labelled, for 30 min.
+  const lastKnown=m.visitorLocationPresence(row(162),now)
+  assert.equal(lastKnown.location_status,'LAST_KNOWN')
+  assert.equal(lastKnown.current_latitude,14.7)
+  const stale=m.visitorLocationPresence(row(1801),now)
   assert.equal(stale.location_status,'STALE')
   assert.equal(stale.current_latitude,null)
   assert.equal(m.visitorLocationPresence(row(10,false),now).location_status,'NOT_SHARED')
