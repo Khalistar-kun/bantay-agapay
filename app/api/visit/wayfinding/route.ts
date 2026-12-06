@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { GATE_KEY, UUID, availableRoute, point, readGate, readRoute, routeKey } from '@/lib/wayfinding'
+import { GEOREF_KEY, readGeoref } from '@/lib/georef'
 
 export const dynamic = 'force-dynamic'
 const headers = { 'Cache-Control': 'no-store' }
@@ -13,18 +14,18 @@ export async function GET(request: NextRequest) {
   if (!url || !key) return NextResponse.json({ error: 'Database not configured' }, { status: 503 })
   const supabase = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
   const { data: visit, error } = await supabase.from('visits')
-    .select('status,destinations(id,name,building,floor,room,landmark,directions,map_x,map_y,active)')
+    .select('status,destinations(id,name,building,floor,room,description,landmark,directions,map_x,map_y,active)')
     .eq('public_token', token).maybeSingle()
   if (error) return NextResponse.json({ error: 'Could not load visitor directions' }, { status: 500 })
   if (!visit) return NextResponse.json({ error: 'Visitor pass not found' }, { status: 404 })
   type Destination = { id: string; name: string; building: string | null; floor: string | null;
-    room: string | null; landmark: string | null; directions: string | null;
+    room: string | null; description: string | null; landmark: string | null; directions: string | null;
     map_x: number | null; map_y: number | null; active: boolean }
   const d = (visit as unknown as { destinations: Destination | null }).destinations
   if (!d) return NextResponse.json({ error: 'Destination unavailable' }, { status: 404 })
   const destination = {
     name: d.name, building: d.building, floor: d.floor,
-    room: d.room, landmark: d.landmark, directions: d.directions,
+    room: d.room, description: d.description, landmark: d.landmark, directions: d.directions,
     map_x: d.map_x, map_y: d.map_y,
   }
   // Entry has to be approved by security before showing a visitor walking route.
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
   }
   if (!UUID.test(d.id)) return NextResponse.json({ error: 'Invalid destination' }, { status: 500 })
   const { data: rows, error: settingsError } = await supabase.from('system_settings')
-    .select('key,value').in('key', [GATE_KEY, routeKey(d.id)])
+    .select('key,value').in('key', [GATE_KEY, GEOREF_KEY, routeKey(d.id)])
   if (settingsError) return NextResponse.json({ error: 'Campus route lookup failed' }, { status: 500 })
   const settings = new Map((rows || []).map(row => [row.key, row.value as string]))
   const gate = readGate(settings.get(GATE_KEY))
@@ -47,6 +48,9 @@ export async function GET(request: NextRequest) {
     status: visit.status, destination, available: Boolean(path),
     points: path?.points || null,
     instructions: path?.instructions || null,
+    // School landmark coordinates only (no visitor data); lets the browser place the visitor's
+    // own GPS reading on the map locally. Null when the school has not calibrated the map.
+    georef: readGeoref(settings.get(GEOREF_KEY))?.points.length ? readGeoref(settings.get(GEOREF_KEY)) : null,
     message: path ? null : 'No approved walking path is published yet. Ask the school guard for directions.',
   }, { headers })
 }

@@ -24,6 +24,7 @@ function loadModule(file, overrides = {}) {
   return mod.exports
 }
 const helper = loadModule(path.join(root, 'lib/wayfinding.ts'))
+const georef = loadModule(path.join(root, 'lib/georef.ts'), { './wayfinding': helper })
 const gate = {x:110,y:1450}, waypoint = {x:240,y:1000}, destPoint = {x:650,y:610}
 const initial = {
   destinations: [{id:destinationId, name:'Faculty Office', building:'Academic', floor:'2', room:'201',landmark:'Corridor',
@@ -64,6 +65,7 @@ function setup() {
     'next/server': { NextResponse: { json: (body,opts={})=>({body,status:opts.status||200,headers:opts.headers}) } },
     '@/lib/auth/verifyStaff': { verifyStaff: async () => cfg.role ? {role:cfg.role} : null },
     '@/lib/wayfinding': helper,
+    '@/lib/georef': georef,
   }
   return { db,cfg, admin:loadModule(path.join(root,'app/api/admin/wayfinding/route.ts'),mocks),
     visitor:loadModule(path.join(root,'app/api/visit/wayfinding/route.ts'),mocks)}

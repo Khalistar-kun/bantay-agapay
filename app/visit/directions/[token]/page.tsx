@@ -1,17 +1,28 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import { MAP_WIDTH, MAP_HEIGHT, type MapPoint } from "@/lib/wayfinding"
+import { type Georef, angleDelta, bearingOnMap, fitTransform, mapRotation, onMap, pixelDistanceM, project } from "@/lib/georef"
+import { useLivePosition } from "@/components/visitor/useLivePosition"
+
+type ViewMode = "fixed" | "north" | "heading"
+const COMPASS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
+const compassWord = (deg: number) => COMPASS[Math.round(((deg % 360) + 360) % 360 / 45) % 8]
+/** Above this, a dot on a campus map would mislead more than help. */
+const HIDE_ABOVE_M = 60
+const APPROX_ABOVE_M = 20
 
 type Destination = {
   name: string; building: string | null; floor: string | null; room: string | null
+  description?: string | null
   landmark: string | null; directions: string | null; map_x: number | null; map_y: number | null
 }
 type VisitRoute = {
   status: string; destination: Destination; available: boolean
   points?: MapPoint[] | null; instructions?: string | null; message?: string | null
+  georef?: Georef | null
 }
 const noRoute = "A verified walking route is not available yet. Ask the school guard for directions."
 
@@ -25,6 +36,12 @@ export default function VisitorWayfindingPage() {
   const [gpsBusy,setGpsBusy] = useState(false)
   const [gpsMessage,setGpsMessage] = useState("")
   const [gpsAccuracy,setGpsAccuracy] = useState<number|null>(null)
+  const live = useLivePosition()
+  const [view, setView] = useState<ViewMode>("fixed")
+  const shownRotation = useRef(0)
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => { if (live.status !== "live") return; const t = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(t) }, [live.status])
+  const transform = useMemo(() => route?.georef?.points ? fitTransform(route.georef.points) : null, [route])
   // Optional vicinity check, not an attempt to locate the visitor on a floor plan.
   async function checkSchoolVicinity(){
     setGpsBusy(true);setGpsMessage("");setGpsAccuracy(null)
@@ -88,6 +105,26 @@ export default function VisitorWayfindingPage() {
   const steps = route.instructions?.split(/\r?\n/).map(s => s.trim()).filter(Boolean) || []
   const destinationHasPin = d.map_x !== null && d.map_y !== null
   const location = [d.building, d.floor, d.room].filter(Boolean).join(" · ")
+  const destPoint: MapPoint | null = destinationHasPin ? { x: Number(d.map_x), y: Number(d.map_y) } : null
+  const liveEnabled = route.status === "INSIDE" && transform !== null
+  const fix = liveEnabled ? live.fix : null
+  const me = fix && transform ? project(transform, fix.lat, fix.lon) : null
+  const meOnMap = me ? onMap(me, 40) : false
+  const showDot = Boolean(me && meOnMap && fix && fix.accuracy <= HIDE_ABOVE_M)
+  const accuracyPx = fix && transform ? Math.min(600, fix.accuracy / transform.metersPerPixel) : 0
+  const stale = fix ? now - fix.at > 30000 : false
+  const distance = showDot && me && destPoint && transform ? pixelDistanceM(transform, me, destPoint) : null
+  const bearing = showDot && me && destPoint && transform ? bearingOnMap(transform, me, destPoint) : null
+  const headingForMap = live.heading.value
+  const rotation = liveEnabled ? mapRotation(view, transform, view === "heading" ? headingForMap : null) : 0
+  // Unwrap so 359° → 1° animates 2°, not a full spin.
+  shownRotation.current += angleDelta(shownRotation.current, rotation)
+  const pivot = showDot && me ? me : { x: MAP_WIDTH / 2, y: MAP_HEIGHT / 2 }
+  const liveText = !fix ? ""
+    : !meOnMap ? "You appear to be outside the mapped campus area. Use the main gate and ask the guard if unsure."
+    : fix.accuracy > HIDE_ABOVE_M ? "Your phone's location is too imprecise right now (±" + Math.round(fix.accuracy) + " m) to show on the map. Move to an open area away from buildings."
+    : (fix.accuracy > APPROX_ABOVE_M ? "Approximate position (±" + Math.round(fix.accuracy) + " m) — the blue circle shows where you may be. " : "Position accurate to about ±" + Math.round(fix.accuracy) + " m. ")
+      + (distance !== null && bearing !== null ? (distance < 15 ? "You are at or very near your destination." : "About " + (Math.round(distance / 5) * 5) + " m to your destination, toward the " + compassWord(bearing) + " (straight-line; follow the marked path).") : "")
   const statusText = route.status === "PENDING" ? "Waiting for security approval"
     : route.status === "EXITED" ? "Visitor checked out"
     : route.status === "DENIED" ? "Entry not approved"
@@ -104,17 +141,40 @@ export default function VisitorWayfindingPage() {
         <section className="min-w-0 rounded-2xl bg-white border border-rose-100 p-4 sm:p-7 shadow-sm space-y-3">
           <h2 className="text-xl sm:text-2xl font-bold text-[#541322] break-words">{d.name}</h2>
           {location && <p className="font-medium text-gray-700">{location}</p>}
+          {d.description && <p className="text-sm text-gray-700 whitespace-pre-line">{d.description}</p>}
           {d.landmark && <p className="text-sm text-gray-600">Landmark: {d.landmark}</p>}
           {!points && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
             <strong>{route.status !== "INSIDE" ? "Entry not yet authorized" : "Route not published"}</strong>
             <p className="text-sm mt-1">{route.message || noRoute}</p>
           </div>}
         </section>
-        {route.status==="INSIDE"&&<section className="min-w-0 rounded-2xl border border-rose-100 bg-white p-4 shadow-sm sm:p-6">
+        {liveEnabled&&<section aria-label="Live position" className="min-w-0 rounded-2xl border border-blue-100 bg-white p-4 shadow-sm sm:p-6 space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="font-bold text-lg">Show where I am on the map</h2>
+              <p className="mt-1 text-xs text-gray-600">Optional. Your location is used only on this phone to draw your position. It is not sent to the school or saved, and it stops when you press Stop or leave this page.</p>
+            </div>
+            {live.status==="off"||live.status==="denied"||live.status==="unavailable"
+              ? <button type="button" onClick={()=>void live.start()} className="w-full shrink-0 rounded-xl bg-[#1d4ed8] px-5 py-3 text-sm font-semibold text-white sm:w-auto">📍 Show My Position</button>
+              : <button type="button" onClick={live.stop} className="w-full shrink-0 rounded-xl border border-[#1d4ed8] px-5 py-3 text-sm font-semibold text-[#1d4ed8] sm:w-auto">Stop & Clear My Location</button>}
+          </div>
+          {(live.message||liveText)&&<div role="status" aria-live="polite" className="rounded-xl bg-blue-50 p-3 text-sm text-blue-950">
+            {live.message||liveText}{stale?" (Last update over 30 seconds ago — signal may be weak.)":""}
+          </div>}
+          {live.status!=="off"&&<fieldset className="flex flex-wrap items-center gap-2 text-sm">
+            <legend className="sr-only">Map orientation</legend>
+            <span className="font-semibold text-gray-700">Map orientation:</span>
+            {([["fixed","As printed"],["north","North up"],["heading","Direction I'm walking"]] as [ViewMode,string][]).map(([v,label])=>
+              <button key={v} type="button" aria-pressed={view===v} onClick={()=>setView(v)}
+                className={"rounded-lg px-3 py-1.5 font-semibold "+(view===v?"bg-[#1d4ed8] text-white":"bg-gray-100 text-gray-800")}>{label}</button>)}
+            {view==="heading"&&live.heading.note&&<span className="w-full text-xs text-gray-600">{live.heading.note}</span>}
+          </fieldset>}
+        </section>}
+        {route.status==="INSIDE"&&!liveEnabled&&<section className="min-w-0 rounded-2xl border border-rose-100 bg-white p-4 shadow-sm sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="font-bold text-lg">Optional Phone GPS Assistance</h2>
-              <p className="mt-1 text-xs text-gray-600">Check whether your phone is near campus. The GPS cannot reliably locate rooms or position you on this illustrated map.</p>
+              <p className="mt-1 text-xs text-gray-600">Check whether your phone is near campus. Live position on the map is not available until the school calibrates this map.</p>
             </div>
             <button type="button" disabled={gpsBusy} onClick={()=>void checkSchoolVicinity()}
               className="w-full shrink-0 rounded-xl bg-[#82172a] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50 sm:w-auto">
@@ -129,7 +189,7 @@ export default function VisitorWayfindingPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
             <div>
               <h2 className="font-bold text-lg">Illustrated campus map</h2>
-              <p className="text-xs text-gray-500">Static walkway guidance, not GPS turn-by-turn navigation.</p>
+              <p className="text-xs text-gray-500">{liveEnabled ? "Follow the marked walkway. Your live position is approximate; GPS is less accurate near or inside buildings." : "Static walkway guidance, not GPS turn-by-turn navigation."}</p>
             </div>
             <button type="button" onClick={() => setZoom(!zoom)}
               className="w-full sm:w-auto rounded-xl border border-[#82172a] px-4 py-3 sm:py-2 text-sm font-semibold text-[#82172a]">
@@ -137,7 +197,8 @@ export default function VisitorWayfindingPage() {
             </button>
           </div>
           <div className="w-full max-w-full min-w-0 overflow-x-auto overflow-y-auto overscroll-x-contain max-h-[70vh] sm:max-h-[80vh] rounded-xl border border-rose-100 bg-[#f9f5ef]">
-            <div className={"relative " + (zoom ? "w-[820px] min-w-[820px]" : "w-full min-w-0")}>
+            <div className={"relative transition-transform duration-300 ease-out " + (zoom ? "w-[820px] min-w-[820px]" : "w-full min-w-0")}
+              style={rotation || shownRotation.current ? { transform: "rotate(" + shownRotation.current + "deg)", transformOrigin: (pivot.x / MAP_WIDTH * 100) + "% " + (pivot.y / MAP_HEIGHT * 100) + "%" } : undefined}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/campus-map.png" alt="Illustrated AFGBMTS campus map with approved walking path if available"
                 className="block w-full h-auto max-w-none" />
@@ -157,6 +218,13 @@ export default function VisitorWayfindingPage() {
                   <circle cx={points[points.length-1].x} cy={points[points.length-1].y} r="22" fill="#82172a" stroke="white" strokeWidth="6"/>
                   <text x={points[points.length-1].x+24} y={points[points.length-1].y-23} stroke="white" strokeWidth="5" paintOrder="stroke" fontSize="26" fontWeight="bold" fill="#82172a">DESTINATION</text>
                 </>}
+                {showDot && me && <g aria-label="Your approximate position">
+                  <circle cx={me.x} cy={me.y} r={Math.max(18, accuracyPx)} fill="#1d4ed8" fillOpacity="0.15" stroke="#1d4ed8" strokeOpacity="0.5" strokeWidth="3" />
+                  {live.heading.value!==null&&transform&&<path d={"M " + me.x + " " + (me.y - 52) + " L " + (me.x - 16) + " " + (me.y - 20) + " L " + (me.x + 16) + " " + (me.y - 20) + " Z"} fill="#1d4ed8"
+                    opacity={live.heading.reliable ? 0.9 : 0.35} transform={"rotate(" + (transform.northAngleDeg + live.heading.value) + " " + me.x + " " + me.y + ")"} />}
+                  <circle cx={me.x} cy={me.y} r="15" fill="#1d4ed8" stroke="white" strokeWidth="6" opacity={stale ? 0.5 : 1} />
+                  <text x={me.x + 22} y={me.y + 40} stroke="white" strokeWidth="5" paintOrder="stroke" fontSize="24" fontWeight="bold" fill="#1d4ed8">YOU</text>
+                </g>}
                 {!points && destinationHasPin &&
                   <circle cx={Number(d.map_x)} cy={Number(d.map_y)} r="20" fill="#82172a" stroke="white" strokeWidth="6" />}
               </svg>
@@ -166,6 +234,7 @@ export default function VisitorWayfindingPage() {
             {points && <span><span className="text-emerald-700">●</span> Main gate</span>}
             <span><span className="text-[#82172a]">●</span> Destination</span>
             {points && <span>⟶ Follow the marked maroon walkway</span>}
+            {showDot && <span><span className="text-[#1d4ed8]">●</span> You (approximate)</span>}
           </div>
         </section>
         <section className="min-w-0 rounded-2xl border border-rose-100 bg-white p-4 sm:p-7 shadow-sm space-y-3 break-words">

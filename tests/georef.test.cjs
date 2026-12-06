@@ -10,7 +10,7 @@ function load(file,modules={}){
   const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),{compilerOptions:{
     module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText
   const mod={exports:{}}
-  vm.runInNewContext(code,{module:mod,exports:mod.exports,require:k=>modules[k]||require(k),Math,JSON,Number,Array},{filename:file})
+  vm.runInNewContext(code,{module:mod,exports:mod.exports,require:k=>modules[k]||require(k),Math,JSON,Number,Array,URL,Date,process},{filename:file})
   return mod.exports
 }
 const wayfinding=load('lib/wayfinding.ts')
@@ -53,4 +53,50 @@ test('heading smoothing wraps correctly through north',()=>{
   assert.equal(Math.round(g.angleDelta(350,10)),20)
   const s=g.smoothAngle(350,10,0.5)
   assert.equal(Math.round(s),0)
+})
+
+function adminApi(role='ADMIN'){
+  const saved=[]
+  const db={from:()=>({upsert:async(row)=>{saved.push(row);return{error:null}}})}
+  const api=load('app/api/admin/wayfinding/route.ts',{
+    './wayfinding':wayfinding,'@/lib/wayfinding':wayfinding,'@/lib/georef':g,
+    'next/server':{NextResponse:{json:(body,opts={})=>({body,status:opts.status||200})}},
+    '@supabase/supabase-js':{createClient:()=>db},
+    '@/lib/auth/verifyStaff':{verifyStaff:async()=>role?{profileId:'a',role}:null}
+  })
+  const put=body=>api.PUT({url:'https://s.test/api',headers:{get:k=>k==='origin'?'https://s.test':null},json:async()=>body})
+  return{put,saved}
+}
+const goodPoints=cps.map(p=>({...p,x:Math.round(p.x),y:Math.round(p.y),label:'spot'}))
+test('admin calibration: admin-only, needs 3 spread points and rejects inconsistent ones',async()=>{
+  process.env.NEXT_PUBLIC_SUPABASE_URL='https://fictitious.supabase.test'
+  process.env.SUPABASE_SERVICE_ROLE_KEY='fake'
+  assert.equal((await adminApi('SECURITY').put({action:'georef',points:goodPoints})).status,401)
+  const a=adminApi()
+  assert.equal((await a.put({action:'georef',points:goodPoints.slice(0,2)})).status,400)
+  const bad=goodPoints.map((p,i)=>i===0?{...p,x:p.x+400}:p)   // one point placed 200 m off
+  const r=await a.put({action:'georef',points:bad})
+  assert.equal(r.status,400); assert.match(r.body.error,/disagree/)
+  assert.equal(a.saved.length,0)
+  const ok=await a.put({action:'georef',points:goodPoints})
+  assert.equal(ok.status,200)
+  assert.equal(a.saved[0].key,'campus_map_georef_v1')
+  assert.equal((await a.put({action:'georef',points:[]})).status,200,'admin can turn live position off')
+})
+test('visitor live position is opt-in, client-only, and falls back when uncalibrated or imprecise',()=>{
+  const read=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')
+  const hook=read('components/visitor/useLivePosition.ts')
+  const page=read('app/visit/directions/[token]/page.tsx')
+  const api=read('app/api/visit/wayfinding/route.ts')
+  assert.doesNotMatch(hook,/fetch\(|localStorage|sessionStorage|indexedDB/,'never sent or stored')
+  assert.match(hook,/clearWatch/)
+  assert.doesNotMatch(page,/useEffect\(\(\)\s*=>\s*\{?\s*void live\.start/,'not started on page load')
+  assert.match(page,/onClick=\{\(\)=>void live\.start\(\)\}/)
+  assert.match(page,/Stop & Clear My Location/)
+  assert.match(page,/HIDE_ABOVE_M = 60/)
+  assert.match(page,/outside the mapped campus area/)
+  assert.match(page,/route\.status==="INSIDE"&&!liveEnabled/,'vicinity check fallback when not calibrated')
+  assert.match(hook,/Paused while you are standing still/)
+  assert.match(page,/\["fixed","As printed"\],\["north","North up"\]/)
+  assert.match(api,/description/)
 })

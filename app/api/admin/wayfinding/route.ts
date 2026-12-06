@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { verifyStaff } from '@/lib/auth/verifyStaff'
 import { GATE_KEY, UUID, checkRoute, point, readGate, readRoute, routeKey } from '@/lib/wayfinding'
+import { GEOREF_KEY, MAX_CALIBRATION_RMS_M, fitTransform, readGeoref, validControlPoint } from '@/lib/georef'
 
 export const dynamic = 'force-dynamic'
 const noStore = { 'Cache-Control': 'no-store' }
@@ -18,13 +19,14 @@ export async function GET(request: NextRequest) {
   if (!supabase) return NextResponse.json({ error: 'Database not configured' }, { status: 503 })
   const destinationId = request.nextUrl.searchParams.get('destinationId')
   if (destinationId && !UUID.test(destinationId)) return NextResponse.json({ error: 'Invalid destination' }, { status: 400 })
-  const keys = destinationId ? [GATE_KEY, routeKey(destinationId)] : [GATE_KEY]
+  const keys = destinationId ? [GATE_KEY, GEOREF_KEY, routeKey(destinationId)] : [GATE_KEY, GEOREF_KEY]
   const { data, error } = await supabase.from('system_settings').select('key,value').in('key', keys)
   if (error) return NextResponse.json({ error: 'Could not load route settings' }, { status: 500 })
   const settings = new Map((data || []).map(item => [item.key, item.value as string]))
   const gate = readGate(settings.get(GATE_KEY))
   const route = destinationId ? readRoute(settings.get(routeKey(destinationId))) : null
-  return NextResponse.json({ gate, route }, { headers: noStore })
+  const georef = readGeoref(settings.get(GEOREF_KEY))
+  return NextResponse.json({ gate, route, georef }, { headers: noStore })
 }
 
 export async function PUT(request: NextRequest) {
@@ -43,6 +45,26 @@ export async function PUT(request: NextRequest) {
     const { error } = await supabase.from('system_settings').upsert({ key: GATE_KEY, value: JSON.stringify(gate) }, { onConflict: 'key' })
     if (error) return NextResponse.json({ error: 'Could not save the school gate' }, { status: 500 })
     return NextResponse.json({ gate }, { headers: noStore })
+  }
+  if (input.action === 'georef') {
+    // GPS calibration for the live visitor map (beta #4/#8). An empty list disables live position.
+    if (!Array.isArray(input.points) || input.points.length > 20) {
+      return NextResponse.json({ error: 'Provide up to 20 calibration points' }, { status: 400 })
+    }
+    const points = input.points.map(validControlPoint)
+    if (points.some((p: unknown) => !p)) return NextResponse.json({ error: 'Each calibration point needs a map position and a valid latitude/longitude' }, { status: 400 })
+    if (points.length > 0) {
+      if (points.length < 3) return NextResponse.json({ error: 'At least 3 calibration points, spread around the campus, are required' }, { status: 400 })
+      const fit = fitTransform(points)
+      if (!fit) return NextResponse.json({ error: 'Calibration points are too close together or in a straight line. Spread them across the campus.' }, { status: 400 })
+      if (fit.rmsErrorM > MAX_CALIBRATION_RMS_M) {
+        return NextResponse.json({ error: 'Calibration points disagree by about ' + Math.round(fit.rmsErrorM) + ' m. Re-check the map positions and coordinates (limit ' + MAX_CALIBRATION_RMS_M + ' m).' }, { status: 400 })
+      }
+    }
+    const saved = { version: 1, points, updatedAt: new Date().toISOString() }
+    const { error } = await supabase.from('system_settings').upsert({ key: GEOREF_KEY, value: JSON.stringify(saved) }, { onConflict: 'key' })
+    if (error) return NextResponse.json({ error: 'Could not save map calibration' }, { status: 500 })
+    return NextResponse.json({ georef: saved }, { headers: noStore })
   }
   if (input.action !== 'route' || typeof input.destinationId !== 'string' || !UUID.test(input.destinationId)) {
     return NextResponse.json({ error: 'Invalid route request' }, { status: 400 })

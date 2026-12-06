@@ -3,12 +3,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { MAP_WIDTH, MAP_HEIGHT, MapPoint, StoredRoute, checkRoute, point } from "@/lib/wayfinding"
+import { ControlPoint, MAX_CALIBRATION_RMS_M, fitTransform } from "@/lib/georef"
 
 type Destination = {
   id: string; name: string; building: string | null; floor: string | null; room: string | null
   active: boolean; map_x: number | null; map_y: number | null
 }
-type Mode = "view" | "gate" | "pin" | "route"
+type Mode = "view" | "gate" | "pin" | "route" | "calibrate"
+/** Accepts "14.7301, 120.9512" as copied from Google Maps (right-click → coordinates). */
+function parseLatLon(text: string): { lat: number; lon: number } | null {
+  const m = text.trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)$/)
+  if (!m) return null
+  const lat = Number(m[1]), lon = Number(m[2])
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null
+}
 const inputStyle = "min-w-0 max-w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-400"
 const buttonStyle = "rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
 
@@ -28,6 +36,14 @@ export default function CampusWayfindingEditor() {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const mapRef = useRef<HTMLImageElement>(null)
+  // Live-map GPS calibration (beta #4/#8)
+  const [controls, setControls] = useState<ControlPoint[]>([])
+  const [calPixel, setCalPixel] = useState<MapPoint | null>(null)
+  const [calText, setCalText] = useState("")
+  const [calLabel, setCalLabel] = useState("")
+  const [calBusy, setCalBusy] = useState(false)
+  const [calInfo, setCalInfo] = useState("")
+  const fit = useMemo(() => fitTransform(controls), [controls])
 
   const selected = useMemo(() => destinations.find(d => d.id === selectedId) || null, [destinations, selectedId])
   const end = selected && selected.map_x !== null && selected.map_y !== null
@@ -63,6 +79,7 @@ export default function CampusWayfindingEditor() {
         if (!response.ok) throw Error(payload.error || "Could not load walking route")
         if (cancelled) return
         setGate(payload.gate || null)
+        setControls(payload.georef?.points || [])
         setGateDraft(payload.gate || null)
         const route = (payload.route || null) as StoredRoute | null
         setStoredRoute(route)
@@ -87,6 +104,7 @@ export default function CampusWayfindingEditor() {
     if (mode === "gate") setGateDraft(p)
     if (mode === "pin") setPinDraft(p)
     if (mode === "route" && waypoints.length < 62) setWaypoints(old => [...old, p])
+    if (mode === "calibrate") { setCalPixel(p); setCalInfo("") }
   }
 
   async function requestWrite(url: string, method: string, body: unknown) {
@@ -136,6 +154,37 @@ export default function CampusWayfindingEditor() {
     finally { setSaving(false) }
   }
 
+  function captureDeviceGps() {
+    if (!navigator.geolocation) { setCalInfo("This device cannot provide GPS."); return }
+    setCalBusy(true); setCalInfo("Reading GPS… stand still at the exact spot you tapped, outdoors.")
+    navigator.geolocation.getCurrentPosition(pos => {
+      setCalBusy(false)
+      const { latitude, longitude, accuracy } = pos.coords
+      if (!(accuracy <= 12)) { setCalInfo("GPS accuracy is ±" + Math.round(accuracy) + " m — too coarse for calibration (need ±12 m or better). Wait in an open area and retry, or type coordinates."); return }
+      setCalText(latitude.toFixed(7) + ", " + longitude.toFixed(7))
+      setCalInfo("GPS captured (±" + Math.round(accuracy) + " m). Review, then add the point.")
+    }, err => { setCalBusy(false); setCalInfo(err.code === 1 ? "Location permission was denied." : "Could not read GPS. Try again outdoors.") },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 })
+  }
+  function addControl() {
+    const ll = parseLatLon(calText)
+    if (!calPixel) { setCalInfo("Tap the map at a spot you can identify on the ground (a gate, building corner, flagpole)."); return }
+    if (!ll) { setCalInfo("Enter coordinates as latitude, longitude — for example 14.7301, 120.9512."); return }
+    if (controls.length >= 20) { setCalInfo("Maximum 20 calibration points."); return }
+    setControls(old => [...old, { ...calPixel, ...ll, ...(calLabel.trim() ? { label: calLabel.trim().slice(0, 80) } : {}) }])
+    setCalPixel(null); setCalText(""); setCalLabel(""); setCalInfo("")
+  }
+  async function saveCalibration(points: ControlPoint[]) {
+    setSaving(true); setError(""); setNotice("")
+    try {
+      await requestWrite("/api/admin/wayfinding", "PUT", { action: "georef", points })
+      setControls(points)
+      setMode("view")
+      setNotice(points.length ? "Map calibration saved. Visitors can now see their own live position on the map after allowing location access." : "Live position on the visitor map is turned off.")
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save calibration") }
+    finally { setSaving(false) }
+  }
+
   return (
     <div className="min-h-screen w-full min-w-0 bg-[#faf6f7] text-gray-900 overflow-x-clip">
       <header className="border-b border-rose-100 bg-white">
@@ -151,7 +200,7 @@ export default function CampusWayfindingEditor() {
         <div className="rounded-2xl border border-rose-100 bg-white p-5 shadow-sm">
           <h2 className="font-bold text-lg">Design safe campus walking routes</h2>
           <p className="text-sm text-gray-600 mt-1">Set the main entrance, pin each faculty or office, then tap along the <strong>actual permitted walkway</strong> from gate to destination. A path is never generated automatically through buildings.</p>
-          <p className="mt-2 text-xs text-gray-500">These are coordinates on the illustrated campus map, not latitude/longitude or live visitor tracking. Published routes unlock after guard approval.</p>
+          <p className="mt-2 text-xs text-gray-500">Routes use positions on the illustrated campus map. Published routes unlock after guard approval. Optional step 4 links the map to GPS so visitors can see where they are.</p>
         </div>
         {error && <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-red-900">{error} <Link className="underline" href="/login">Staff login</Link></div>}
         {notice && <div role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">{notice}</div>}
@@ -163,7 +212,7 @@ export default function CampusWayfindingEditor() {
                 <button type="button" className="w-full sm:w-auto rounded-lg border border-[#82172a] px-3 py-2 text-sm font-semibold text-[#82172a]" onClick={() => setMapZoom(value => !value)}>
                   {mapZoom ? "Fit map to screen" : "Zoom map for accurate pinning"}
                 </button>
-                <span className="w-full text-xs font-semibold text-[#82172a]">{mode === "view" ? "Preview" : mode === "gate" ? "Tap the gate position" : mode === "pin" ? "Tap destination position" : "Tap each walkway turning point"}</span>
+                <span className="w-full text-xs font-semibold text-[#82172a]">{mode === "view" ? "Preview" : mode === "gate" ? "Tap the gate position" : mode === "pin" ? "Tap destination position" : mode === "calibrate" ? "Tap a landmark you can stand on" : "Tap each walkway turning point"}</span>
               </div>
               <div className="w-full max-w-full min-w-0 overflow-x-auto overscroll-x-contain rounded-xl border border-rose-200 bg-[#f6ebee]">
                 <div className={mapZoom ? "relative w-[820px] min-w-[820px]" : "relative w-full min-w-0"}>
@@ -182,6 +231,8 @@ export default function CampusWayfindingEditor() {
                     <polyline points={line.map(p => p.x + "," + p.y).join(" ")} fill="none" stroke="#82172a" strokeWidth="7" strokeLinejoin="round" strokeLinecap="round" strokeDasharray="22 12" markerMid="url(#way-arrow-admin)" />
                   </>}
                   {line.slice(1, -1).map((p,i)=><g key={i}><circle cx={p.x} cy={p.y} r="12" fill="#fff" stroke="#82172a" strokeWidth="4"/><text x={p.x} y={p.y+5} textAnchor="middle" fontSize="12" fontWeight="bold" fill="#82172a">{i+1}</text></g>)}
+                  {(mode === "calibrate" || mode === "view") && controls.map((c, i) => <g key={"c" + i}><rect x={c.x - 13} y={c.y - 13} width="26" height="26" fill="#1d4ed8" stroke="white" strokeWidth="5"/><text x={c.x} y={c.y + 6} textAnchor="middle" fontSize="16" fontWeight="bold" fill="white">{i + 1}</text></g>)}
+                  {mode === "calibrate" && calPixel && <g><circle cx={calPixel.x} cy={calPixel.y} r="20" fill="none" stroke="#1d4ed8" strokeWidth="6"/><line x1={calPixel.x - 30} y1={calPixel.y} x2={calPixel.x + 30} y2={calPixel.y} stroke="#1d4ed8" strokeWidth="3"/><line x1={calPixel.x} y1={calPixel.y - 30} x2={calPixel.x} y2={calPixel.y + 30} stroke="#1d4ed8" strokeWidth="3"/></g>}
                   {drawnGate && <g><circle cx={drawnGate.x} cy={drawnGate.y} r="18" fill="#148359" stroke="white" strokeWidth="6"/><text x={drawnGate.x+24} y={drawnGate.y-18} fontSize="25" fontWeight="bold" fill="#148359" stroke="white" strokeWidth="4" paintOrder="stroke">START · GATE</text></g>}
                   {drawnEnd && <g><circle cx={drawnEnd.x} cy={drawnEnd.y} r="18" fill="#82172a" stroke="white" strokeWidth="6"/><text x={drawnEnd.x+24} y={drawnEnd.y-18} fontSize="25" fontWeight="bold" fill="#82172a" stroke="white" strokeWidth="4" paintOrder="stroke">DESTINATION</text></g>}
                 </svg>
@@ -256,6 +307,29 @@ export default function CampusWayfindingEditor() {
                   onClick={() => saveRoute(true)}>{saving ? "Saving…" : "Publish Approved Route"}</button>
                 {storedRoute?.published && <button type="button" disabled={saving || !gate || !end}
                   className={buttonStyle+" w-full border border-red-200 text-red-800"} onClick={() => saveRoute(false)}>Unpublish Route</button>}
+              </div>
+              <div className="space-y-3 border-t pt-4">
+                <h3 className="text-sm font-bold">4 · Calibrate live GPS position (optional)</h3>
+                <p className="text-xs text-gray-500">Lets approved visitors see <strong>their own</strong> position on this map (calculated only on their phone; never sent to or stored by the school). Add at least 3 points spread around the campus: tap a spot on the map you can identify on the ground, then stand there and capture GPS, or paste its coordinates from Google Maps.</p>
+                <p className="text-xs font-semibold">{controls.length === 0 ? <span className="text-gray-600">Not calibrated · visitors see the static map only</span>
+                  : fit ? <span className={fit.rmsErrorM <= MAX_CALIBRATION_RMS_M ? "text-emerald-700" : "text-red-700"}>{controls.length} points · fit error ≈ {fit.rmsErrorM.toFixed(1)} m · north is {Math.round(fit.northAngleDeg)}° clockwise from map-up</span>
+                  : <span className="text-amber-700">{controls.length} point{controls.length === 1 ? "" : "s"} · need at least 3, not in a straight line</span>}</p>
+                <button type="button" className={buttonStyle + " w-full bg-gray-100 text-gray-900"} onClick={() => { setMode("calibrate"); setCalInfo("") }}>{mode === "calibrate" ? "Calibrating · tap the map" : "Edit Calibration Points"}</button>
+                {mode === "calibrate" && <div className="space-y-2">
+                  <p className="text-xs text-gray-600">{calPixel ? "Map spot: " + calPixel.x + ", " + calPixel.y : "No map spot chosen yet"}</p>
+                  <input className={inputStyle + " w-full"} placeholder="Label (e.g. Main gate flagpole)" maxLength={80} value={calLabel} onChange={e => setCalLabel(e.target.value)} />
+                  <input className={inputStyle + " w-full"} placeholder="Latitude, longitude" inputMode="decimal" value={calText} onChange={e => setCalText(e.target.value)} />
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <button type="button" disabled={calBusy} className={buttonStyle + " flex-1 bg-gray-100"} onClick={captureDeviceGps}>{calBusy ? "Reading GPS…" : "📍 Use my phone's GPS here"}</button>
+                    <button type="button" className={buttonStyle + " flex-1 bg-[#1d4ed8] text-white"} onClick={addControl}>Add Point</button>
+                  </div>
+                  {calInfo && <p role="status" className="text-xs text-[#1d4ed8]">{calInfo}</p>}
+                  {controls.length > 0 && <ol className="space-y-1 text-xs">{controls.map((c, i) => <li key={i} className="flex items-center justify-between gap-2 rounded-lg bg-blue-50 px-2 py-1">
+                    <span className="min-w-0 break-words">{i + 1}. {c.label || "Point"} · {c.lat.toFixed(6)}, {c.lon.toFixed(6)}</span>
+                    <button type="button" className="shrink-0 text-red-700 underline" onClick={() => setControls(old => old.filter((_, j) => j !== i))}>Remove</button></li>)}</ol>}
+                  <button type="button" disabled={saving || !fit || fit.rmsErrorM > MAX_CALIBRATION_RMS_M} className={buttonStyle + " w-full bg-[#82172a] text-white"} onClick={() => void saveCalibration(controls)}>Save Calibration</button>
+                </div>}
+                {controls.length > 0 && <button type="button" disabled={saving} className={buttonStyle + " w-full border border-red-200 text-red-800"} onClick={() => void saveCalibration([])}>Turn Off Live Position</button>}
               </div>
               {mode !== "view" && <button type="button" onClick={() => setMode("view")} className="text-xs underline text-gray-600">Stop editing the map</button>}
               <p className="border-t pt-4 text-xs text-gray-500">Publishing confirms that a responsible school administrator reviewed the actual campus walkways. These directions are static, not live GPS navigation.</p>
