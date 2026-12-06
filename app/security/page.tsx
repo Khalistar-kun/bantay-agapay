@@ -4,6 +4,7 @@ import { useEffect,useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ProfilePhotoPrompt } from "@/components/staff/ProfilePhotoPrompt"
+import { AllVisitorsMap } from "@/components/staff/AllVisitorsMap"
 
 type Me={fullName:string|null;hasPhoto:boolean;photoUrl:string|null}
 type Pre={id:string;reference_number:string;full_name:string;purpose:string;status:string;submitted_at:string;guardian_details_status:string}
@@ -125,6 +126,7 @@ export default function SecurityOperationsDashboard(){
      <Link href="/security/inside" className="mt-4 block rounded-xl border border-[#82172a] px-4 py-3 text-center text-sm font-bold text-[#82172a]">View Active Visitors & Checkout</Link>
     </section>
    </div>
+   <AllVisitorsMap />
    <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
     <Link href="/security/history" className="rounded-xl border border-rose-100 bg-white p-4 text-center text-sm font-bold text-[#82172a]">Entry & Exit Logs →</Link>
     <Link href="/security/incidents" className="rounded-xl border border-rose-100 bg-white p-4 text-center text-sm font-bold text-[#82172a]">Security Alerts ({incidents.length}) →</Link>

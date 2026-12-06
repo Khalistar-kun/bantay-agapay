@@ -155,3 +155,15 @@ test('SMS one-time codes are retired from visitor registration',()=>{
   assert.match(api,/consumeRateLimit\(req,'prereg-ip'/)
   assert.match(api,/consumeRateLimit\(req,'prereg-phone'/)
 })
+
+test('dashboards show one staff-only map of all visitors who chose to share',()=>{
+  const map=read('components/staff/AllVisitorsMap.tsx')
+  assert.match(map,/fetch\("\/api\/security\/inside"/)
+  assert.match(map,/SHARING_ACTIVE.*DELAYED.*LAST_KNOWN/s)
+  assert.match(map,/textContent = v\.full_name/,'visitor names are inserted as text, never HTML')
+  assert.doesNotMatch(map,/bindTooltip\(`|innerHTML/)
+  assert.match(map,/interactive: false/)
+  assert.match(read('app/security/page.tsx'),/<AllVisitorsMap \/>/)
+  assert.match(read('app/admin/page.tsx'),/<AllVisitorsMap \/>/)
+  assert.match(read('app/api/security/inside/route.ts'),/\['ADMIN','SECURITY'\]\.includes\(staff\.role\)/)
+})

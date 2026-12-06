@@ -4,6 +4,7 @@ import { useEffect,useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ProfilePhotoPrompt } from "@/components/staff/ProfilePhotoPrompt"
+import { AllVisitorsMap } from "@/components/staff/AllVisitorsMap"
 
 type Stats={
   todayVisitors:number;currentlyInside:number;pendingApproval:number;completedToday:number;
@@ -132,6 +133,7 @@ export default function AdministratorDashboard(){
      </div>
     </section>
    </div>
+   <AllVisitorsMap />
    <section>
     <h2 className="mb-3 text-lg font-extrabold">School Management</h2>
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
