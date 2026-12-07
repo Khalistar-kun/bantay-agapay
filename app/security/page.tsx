@@ -40,7 +40,7 @@ export default function SecurityOperationsDashboard(){
  }
  async function loadMe(){try{const r=await fetch("/api/auth/me",{cache:"no-store"});if(r.ok){const j=await r.json();setMe(j);setPhotoPrompt(!j.hasPhoto)}}catch{}}
  useEffect(()=>{void load();void loadMe();const timer=setInterval(()=>{if(!document.hidden)void load()},15000);return()=>clearInterval(timer)},[])
- async function logout(){await fetch("/api/auth/logout",{method:"POST"});router.push("/login")}
+ async function logout(){await fetch("/api/auth/logout",{method:"POST"});router.replace("/login")}
  const stats=[
   {label:"Pre-registrations",value:pre.length,detail:"Awaiting QR validation"},
   {label:"Inside Campus",value:inside.length,detail:"Checked in, not yet out"},

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { ShieldCheck, ArrowLeft } from "lucide-react"
@@ -11,6 +11,20 @@ export default function LoginPage() {
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("expired") === "1") {
+      setNotice("Your session ended. Please sign in again to continue.")
+      return
+    }
+    // Already signed in? Go straight to the right dashboard instead of showing the form again.
+    fetch("/api/auth/me").then(async (res) => {
+      if (!res.ok) return
+      const me = await res.json()
+      router.replace(me.role === "ADMIN" ? "/admin" : "/security")
+    }).catch(() => {})
+  }, [router])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -26,7 +40,7 @@ export default function LoginPage() {
 
       if (response.ok) {
         const { role } = await response.json()
-        router.push(role === "ADMIN" ? "/admin" : "/security")
+        router.replace(role === "ADMIN" ? "/admin" : "/security")
       } else {
         const data = await response.json()
         setError(data.error || "Login failed")
@@ -51,6 +65,7 @@ export default function LoginPage() {
 
         <div className="bg-white p-8 rounded-2xl border border-primary-100 shadow-xl shadow-primary-900/5">
           <form onSubmit={handleSubmit} className="space-y-6">
+            {notice && !error && <div role="status" className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded">{notice}</div>}
             {error && <div role="alert" className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">{error}</div>}
 
             <div>
