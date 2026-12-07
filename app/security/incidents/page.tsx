@@ -43,7 +43,10 @@ export default function SecurityIncidents(){
      <div><p className="text-xs font-bold uppercase tracking-widest text-rose-100">Bantay-Agapay · School Security</p>
       <h1 className="mt-2 text-2xl font-extrabold sm:text-3xl">Alerts & Incident Reports</h1>
       <p className="mt-2 text-sm text-rose-100">Handle invalid QR passes, verification mismatches, repeat scans and missing information.</p></div>
-     <Link href="/security/gate" className="rounded-full border border-white/50 px-4 py-2 text-center text-sm">← Gate Operations</Link>
+     <div className="flex flex-wrap gap-2">
+      <Link href="/security" className="rounded-full border border-white/50 px-4 py-2 text-center text-sm">← Security Dashboard</Link>
+      <Link href="/security/gate" className="rounded-full border border-white/50 px-4 py-2 text-center text-sm">Gate Operations</Link>
+     </div>
     </div>
    </header>
    {error&&<div role="alert" className="rounded-xl bg-red-50 p-4 text-red-900">{error}</div>}
