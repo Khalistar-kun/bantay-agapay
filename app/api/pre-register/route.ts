@@ -103,7 +103,8 @@ export async function POST(req:NextRequest){
       contentType:'image/jpeg',upsert:false
     })
     if(uploaded.error)return NextResponse.json({error:'Could not securely store your photo'},{status:500})
-    const status=detailsStatus==='MISMATCH'?'NEEDS_REVIEW':'PRE_REGISTERED'
+    // A registry mismatch is recorded for information only; the guard verifies the person face to face at the gate.
+    const status='PRE_REGISTERED'
     const {error:saveError}=await db.from('pre_registrations').insert({
       id,public_token:token,reference_number:referenceNumber,
       full_name:fullName,contact_number:contactNumber,visitor_type:visitorType,

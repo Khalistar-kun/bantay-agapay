@@ -58,14 +58,10 @@ function entryBlockers(pr:PreRegistration,resolution:GuardianResolution|null,has
   if(!hasPhoto)out.push('No registered photograph is available. Visual identity verification cannot be completed; do not treat this visitor as photo-verified.')
   if(pr.photo_review_status==='FAILED')out.push('A guard referred the photo for review because it did not match the person at the gate.')
   else if(pr.photo_review_status!=='PASSED')out.push('Compare the person at the gate with the registered photo, then record "Photo Checked".')
-  if(guardian){
-    if(resolution&&!resolution.matched){
-      const fields=mismatchedFields(resolution.report).blocking
-      out.push(RESOLUTION_MESSAGES[resolution.reason]+(fields.length?' Differences: '+fields.join(', ')+'.':''))
-    }
-    if(!hasReference)out.push('No enrolled guardian reference photo is available for side-by-side comparison.')
-    if(faceComparisonConfigured()&&pr.biometric_status!=='MATCH')out.push('Run the approved face comparison (required when the school has a comparison provider).')
-  }
+  // The school registry is advisory: the guard sees the visitor face to face. The automated face
+  // comparison only applies when the visitor matched an enrolled guardian that has a reference photo.
+  if(guardian&&resolution?.matched&&hasReference&&faceComparisonConfigured()&&pr.biometric_status!=='MATCH')
+    out.push('Run the approved face comparison (required when the school has a comparison provider).')
   return out
 }
 
@@ -193,8 +189,11 @@ export async function POST(req:NextRequest){
         return NextResponse.json({error:'Explicit photo decision required'},{status:400})
       if(decision==='PASSED'&&!await photoAvailable(db,pr.visitor_photo_path))
         return NextResponse.json({error:'No registered photograph is available, so the photo cannot be marked as checked.'},{status:422})
-      if(guardianVisit&&body.referenceReviewed!==true&&decision==='PASSED')
-        return NextResponse.json({error:'Review the enrolled guardian reference photo before confirming'},{status:422})
+      if(guardianVisit&&body.referenceReviewed!==true&&decision==='PASSED'){
+        const res=await resolveRegistration(db,pr)
+        const ref=res?.matched?await guardianReference(db,res.guardianId||pr.guardian_id):{url:null}
+        if(ref.url)return NextResponse.json({error:'Review the enrolled guardian reference photo before confirming'},{status:422})
+      }
       if(decision==='PASSED'&&pr.status==='NEEDS_REVIEW')
         return NextResponse.json({error:'This registration is flagged. An administrator must correct the details or clear the flag first.'},{status:403})
       const {error:save}=await db.from('pre_registrations')
@@ -277,19 +276,13 @@ export async function POST(req:NextRequest){
       const note=safeText(body.note,3,500)
       if(!note)return NextResponse.json({error:'Record what you verified before clearing the flag'},{status:400})
       const resolution=await resolveRegistration(db,pr)
-      if(resolution&&!resolution.matched){
-        const fields=mismatchedFields(resolution.report).blocking
-        return NextResponse.json({error:'Cannot clear: '+RESOLUTION_MESSAGES[resolution.reason]+
-          (fields.length?' Differences: '+fields.join(', ')+'. Correct the details or update the school registry first.':''),
-          blockers:fields},{status:422})
-      }
       const expired=new Date(pr.expires_at).getTime()<=Date.now()
       const {data:saved,error:saveError}=await db.from('pre_registrations').update({
         status:'PRE_REGISTERED',
         // The guard must still compare the person in front of them at the gate.
         photo_review_status:'PENDING',
         biometric_status:guardianVisit&&faceComparisonConfigured()?'PENDING':'NOT_REQUIRED',
-        guardian_details_status:resolution===null?'NOT_APPLICABLE':'MATCH',
+        guardian_details_status:resolution===null?'NOT_APPLICABLE':resolution.matched?'MATCH':'MISMATCH',
         guardian_id:resolution?.guardianId??null,student_id:resolution?.studentId??null,
         ...(expired?{expires_at:new Date(Date.now()+24*3600_000).toISOString()}:{}),
         reviewed_by:staff.profileId,reviewed_at:new Date().toISOString()
@@ -315,7 +308,7 @@ export async function POST(req:NextRequest){
       }
       // Persist the current registry match (the registry may have been corrected after the
       // visitor registered) so the database admission check evaluates today's facts.
-      if(guardianVisit&&resolution){
+      if(guardianVisit&&resolution?.matched){
         const synced=await db.from('pre_registrations').update({
           guardian_details_status:'MATCH',guardian_id:resolution.guardianId,student_id:resolution.studentId,
           ...(faceComparisonConfigured()?{}:{biometric_status:'NOT_REQUIRED'})
