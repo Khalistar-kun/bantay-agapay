@@ -76,7 +76,7 @@ export default function LoginPage() {
           <p className="mt-3 text-base leading-relaxed text-gray-600">Bantay-Agapay is the visitor monitoring and campus wayfinding system of Assemblywoman Felicita G. Bernardino Memorial Trade School. Staff sign in here; visitors can register in a few taps.</p>
         </div>
         {signedOut && (
-          <div role="status" className="mb-6 flex items-start gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">
+          <div role="status" className="ba-fade-up mb-6 flex items-start gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
             <p className="text-sm"><strong className="font-bold">You have been signed out.</strong> Your session on this device has ended. Sign in again below, or continue as a visitor.</p>
           </div>

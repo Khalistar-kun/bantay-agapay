@@ -57,3 +57,18 @@ html, body { max-width: 100%; }
   main .overflow-x-auto { max-width: 100%; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
   main button, main a { overflow-wrap: anywhere; }
 }
+
+/* Sign-out / signed-out animations (disabled for people who prefer reduced motion). */
+@keyframes ba-fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes ba-fade-up { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: translateY(0) } }
+@keyframes ba-spin { to { transform: rotate(360deg) } }
+@keyframes ba-pulse { 0%, 100% { transform: scale(1) } 50% { transform: scale(1.08) } }
+@keyframes ba-pop { 0% { transform: scale(.4); opacity: 0 } 70% { transform: scale(1.15); opacity: 1 } 100% { transform: scale(1); opacity: 1 } }
+.ba-fade-in { animation: ba-fade-in .25s ease-out both }
+.ba-fade-up { animation: ba-fade-up .5s ease-out both }
+.ba-spin { animation: ba-spin 1s linear infinite }
+.ba-pulse { animation: ba-pulse 1.2s ease-in-out infinite }
+.ba-pop { animation: ba-pop .45s ease-out both }
+@media (prefers-reduced-motion: reduce) {
+  .ba-fade-in, .ba-fade-up, .ba-spin, .ba-pulse, .ba-pop { animation: none !important }
+}

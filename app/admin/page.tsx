@@ -2,7 +2,7 @@
 
 import { useEffect,useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { SignOutOverlay,useSignOut } from "@/components/staff/SignOutOverlay"
 import { ProfilePhotoPrompt } from "@/components/staff/ProfilePhotoPrompt"
 import { AllVisitorsMap } from "@/components/staff/AllVisitorsMap"
 
@@ -28,7 +28,6 @@ const links=[
 ]
 
 export default function AdministratorDashboard(){
- const router=useRouter()
  const [stats,setStats]=useState<Stats>(zero)
  const [activity,setActivity]=useState<Activity|null>(null)
  const [me,setMe]=useState<Me|null>(null)
@@ -53,7 +52,7 @@ export default function AdministratorDashboard(){
   }catch{}
  }
  useEffect(()=>{void load();void fetchMe()},[])
- async function logout(){try{await fetch("/api/auth/logout",{method:"POST"})}finally{router.replace("/login?signedout=1")}}
+ const {phase:signOutPhase,signOut}=useSignOut()
  const max=Math.max(1,...(activity?.series||[]).map(x=>Math.max(x.registrations,x.entries,x.exits)))
  const tiles=[
   {label:"Registered Visits Today",number:stats.todayVisitors,info:"Actual visit records created today"},
@@ -74,7 +73,7 @@ export default function AdministratorDashboard(){
        {me.photoUrl?<img src={me.photoUrl} alt="Administrator profile" className="size-10 rounded-full object-cover"/>:<span className="grid size-10 place-items-center rounded-full bg-[#82172a] text-white">{me.fullName?.charAt(0)||"A"}</span>}
        <span className="max-w-40 break-words text-xs font-semibold">{me.fullName||"Administrator"}</span>
       </div>}
-      <button onClick={()=>void logout()} className="rounded-full border border-[#82172a] px-4 py-2 text-sm font-bold text-[#82172a]">Sign Out</button>
+      <button onClick={()=>void signOut()} disabled={signOutPhase!=="idle"} className="rounded-full border border-[#82172a] px-4 py-2 text-sm font-bold text-[#82172a] disabled:opacity-60">Sign Out</button><SignOutOverlay phase={signOutPhase}/>
      </div>
     </div>
    </div>
