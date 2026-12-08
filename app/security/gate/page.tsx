@@ -35,7 +35,6 @@ export default function GateOperations(){
  const [notice,setNotice]=useState("")
  const [reason,setReason]=useState("")
  const [notes,setNotes]=useState("")
- const [referenceReviewed,setReferenceReviewed]=useState(false)
  const [busy,setBusy]=useState(false)
  const [cameraOpen,setCameraOpen]=useState(false)
  const [denying,setDenying]=useState(false)
@@ -67,7 +66,6 @@ export default function GateOperations(){
      const r=data.registration as Registration
      setRegistration(r)
      setToken(r.token)
-     setReferenceReviewed(false)
      setTimeout(()=>reviewRef.current?.scrollIntoView({behavior:"smooth",block:"start"}),50)
    }catch(e){setRegistration(null);setError(e instanceof Error?e.message:"Could not find QR")}
    finally{setBusy(false)}
@@ -121,7 +119,7 @@ export default function GateOperations(){
    if(!registration)throw Error("No visitor selected")
    const res=await fetch("/api/security/gate",{
      method:"POST",headers:{"Content-Type":"application/json"},
-     body:JSON.stringify({action:type,token:registration.token,referenceReviewed,notes,reason,...extra})
+     body:JSON.stringify({action:type,token:registration.token,notes,reason,...extra})
    })
    const data=await res.json()
    if(!res.ok)throw Error(data.error||"Action rejected")
@@ -140,7 +138,7 @@ export default function GateOperations(){
  /** Done with this visitor: clear the screen so the guard is ready for the next scan. */
  function finish(message:string){
    setNotice(message);setRegistration(null);setToken("");setNotes("");setReason("")
-   setReferenceReviewed(false);setDenying(false)
+   setDenying(false)
    void loadPending()
    if(usedCamera)setCameraOpen(true)
    window.scrollTo({top:0,behavior:"smooth"})
@@ -148,13 +146,6 @@ export default function GateOperations(){
  /** One tap: face comparison (if the school uses one) -> photo checked -> admit. */
  const admit=()=>run(async()=>{
    if(!registration)return
-   if(isGuardian&&registration.faceComparisonAvailable&&registration.guardianDetailsStatus==="MATCH"&&registration.referencePhotoUrl&&registration.biometricStatus!=="MATCH"){
-     const d=await call("compare-face")
-     if(d.status!=="MATCH"){
-       setNotice(d.message||"Face comparison did not pass. Entry is held for review.")
-       await open({id:registration.id},true);await loadPending();return
-     }
-   }
    if(registration.photoReviewStatus!=="PASSED")await call("review-photo",{decision:"PASSED"})
    const d=await call("approve")
    finish("✓ "+(d.visitorName||registration.fullName)+" admitted. Entry time recorded.")
@@ -170,11 +161,8 @@ export default function GateOperations(){
  const isGuardian=Boolean(registration&&CHILD_PURPOSES.includes(registration.purpose))
  const open_=registration&&(registration.status==="PRE_REGISTERED"||registration.status==="NEEDS_REVIEW")
  // Blockers the Admit button resolves by itself (photo check, face comparison) are not "hard" blockers.
- const hasReference=Boolean(registration?.referencePhotoUrl)
  const hardBlockers=registration?registration.blockers.filter(b=>!b.startsWith("Compare the person")&&!b.startsWith("Run the approved face")):[]
- const canAdmit=Boolean(registration&&registration.status==="PRE_REGISTERED"&&registration.photoAvailable&&
-   hardBlockers.length===0&&(!hasReference||referenceReviewed))
- const needsChecklist=Boolean(registration&&registration.status==="PRE_REGISTERED"&&hardBlockers.length===0&&hasReference&&!referenceReviewed)
+ const canAdmit=Boolean(open_&&registration?.photoAvailable&&hardBlockers.length===0)
  const filteredPending=pending.filter(item=>{
    const query=queueFilter.trim().toLowerCase()
    return !query||[item.full_name,item.reference_number,item.purpose,item.status]
@@ -216,13 +204,7 @@ export default function GateOperations(){
            </div>
 
            {/* One status line: tells the guard exactly what to do next. */}
-           {open_&&(registration.status==="NEEDS_REVIEW"
-             ?<div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">
-               <strong className="block text-base">Do not approve — flagged for review</strong>
-               <span className="mt-1 block">{registration.blockers[0]||"This registration is flagged."}</span>
-               <span className="mt-1 block text-xs">Deny entry below.</span>
-             </div>
-             :hardBlockers.length>0
+           {open_&&(hardBlockers.length>0
              ?<div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
                <strong className="block text-base">Cannot approve yet</strong>
                <span className="mt-1 block">{hardBlockers[0]}</span>
@@ -230,20 +212,15 @@ export default function GateOperations(){
                  <ul className="mt-1 list-disc space-y-1 pl-5">{hardBlockers.slice(1).map(b=><li key={b}>{b}</li>)}</ul></details>}
              </div>
              :<div role="status" className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-950">
-               <strong className="block text-base">Ready — look at the visitor and the photo</strong>
-               <span className="mt-1 block">If it is the same person, tap Approve. {registration.faceComparisonAvailable&&isGuardian?"The face comparison runs automatically.":""}</span>
+               <strong className="block text-base">Look at the visitor and the photo</strong>
+               <span className="mt-1 block">If it is the same person, tap Approve.</span>
              </div>)}
 
-           <div className={"grid min-w-0 grid-cols-1 gap-4 "+(hasReference?"sm:grid-cols-2":"")}>
+           <div className={"grid min-w-0 grid-cols-1 gap-4 "}>
              <div className="space-y-2">
                <p className="text-xs font-bold text-gray-500">Registered photo</p>
                <VisitorPhoto size="large" src={registration.photoUrl} alt={"Registered photo of "+registration.fullName}/>
              </div>
-             {hasReference&&<div className="space-y-2">
-               <p className="text-xs font-bold text-gray-500">School's enrolled guardian photo</p>
-               {/* eslint-disable-next-line @next/next/no-img-element */}
-               <img src={registration.referencePhotoUrl as string} alt="Enrolled guardian reference photo" className="aspect-square w-full max-w-[320px] rounded-xl object-cover"/>
-             </div>}
            </div>
 
            <dl className="grid min-w-0 grid-cols-2 gap-3 text-sm">
@@ -270,17 +247,11 @@ export default function GateOperations(){
              </p>}
            </details>
 
-           {registration.status==="PRE_REGISTERED"&&<div className="space-y-3 border-t pt-4">
-             {hasReference&&<label className="flex items-start gap-3 rounded-xl bg-[#fff6f8] p-3 text-sm">
-               <input className="mt-1 size-5 accent-[#82172a]" type="checkbox" checked={referenceReviewed}
-                 onChange={e=>setReferenceReviewed(e.target.checked)}/>
-               <span>I compared the visitor with the enrolled guardian photo and checked the student relationship.</span>
-             </label>}
+           {open_&&<div className="space-y-3 border-t pt-4">
              <button disabled={busy||!canAdmit} onClick={()=>void admit()}
                className="w-full rounded-xl bg-emerald-700 px-4 py-5 text-lg font-extrabold text-white disabled:opacity-40 disabled:cursor-not-allowed">
                {busy?"Working…":"✓ Approve Entry"}
              </button>
-             {needsChecklist&&<p className="text-center text-xs text-gray-600">Tick the box above to enable Approve.</p>}
            </div>}
 
            {open_&&<div className="space-y-3 border-t pt-4">

@@ -15,7 +15,6 @@ type Me={fullName:string|null;hasPhoto:boolean;photoUrl:string|null}
 const zero:Stats={todayVisitors:0,currentlyInside:0,pendingApproval:0,completedToday:0,preRegisteredToday:0,entriesToday:0,openCases:0}
 const links=[
  {href:"/admin/health",label:"Database & SMS Diagnostics",description:"Check school database connectivity and send an administrator-only TextBee test SMS",icon:"🩺"},
- {href:"/admin/registry",label:"Guardian & Student Registry",description:"Verify legal guardians, students, relationship permissions and reference photos",icon:"👨‍👩‍👧"},
  {href:"/admin/visitors",label:"Visitor Records",description:"Manage visitor profiles and inspect registration history",icon:"📋"},
  {href:"/admin/reports",label:"Activity & Audit Reports",description:"Entry/exit charts, visit filters, staff attribution and audit trail",icon:"📊"},
  {href:"/security/gate",label:"Gate Verification",description:"Assist with QR entry, exit and guardian identity checks",icon:"▦"},
@@ -85,9 +84,8 @@ export default function AdministratorDashboard(){
    <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-[#aa2443] to-[#471320] px-5 py-6 text-white sm:px-8 sm:py-8">
     <p className="text-xs font-bold uppercase tracking-widest text-[#f3d2dc]">School Access Operations</p>
     <h2 className="mt-2 max-w-3xl text-2xl font-extrabold sm:text-3xl">Safer school entry. Clear records. Faster gate operations.</h2>
-    <p className="mt-2 max-w-2xl text-sm text-[#ffebef]">Guardian identities and student relationships are checked against the school's authorized registry before ordinary admission. A saved QR is not a release authorization for a child.</p>
+    <p className="mt-2 max-w-2xl text-sm text-[#ffebef]">Security verifies each visitor face to face against their registered photo before approving entry. A saved QR is not a release authorization for a child.</p>
     <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-     <Link href="/admin/registry" className="rounded-xl bg-[#fecb55] px-5 py-3 text-center text-sm font-extrabold text-[#471320]">Manage Authorized Guardians</Link>
      <Link href="/admin/reports" className="rounded-xl border border-white/50 px-5 py-3 text-center text-sm font-bold">View Visit Reports</Link>
     </div>
    </section>
@@ -128,7 +126,7 @@ export default function AdministratorDashboard(){
       </div>
       <div className="rounded-xl bg-[#f2f6f4] p-4">
        <p className="text-sm font-semibold">Gate authorization rule</p>
-       <p className="mt-1 text-xs text-gray-600">Student-related visits require verified school registry details and photo review before ordinary admission.</p>
+       <p className="mt-1 text-xs text-gray-600">Student-related visits are approved by security after a face-to-face photo check.</p>
       </div>
      </div>
     </section>

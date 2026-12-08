@@ -2,6 +2,7 @@
 
 import { useEffect,useState } from "react"
 import Link from "next/link"
+import { VisitorPhoto } from "@/components/staff/VisitorPhoto"
 type Point={day:string;registrations:number;entries:number;exits:number}
 type Activity={timezone:string;days:number;series:Point[];summary:{currentlyInside:number;openCases:number;registered:number;entries:number}}
 type Visit={id:string;name:string;reference:string;purpose:string;status:string;registeredAt:string;checkIn:string|null;checkOut:string|null;approvedBy:string|null;checkedOutBy:string|null;denialReason:string|null;destination:string}
@@ -103,10 +104,15 @@ export default function SchoolReports(){
     <p className="text-xs text-gray-500">Shows the most recent 800 matching visit records. Export and full historical pagination require a separate approved data-retention policy.</p>
     <div className="grid min-w-0 gap-3">
      {visits.map(v=><div key={v.id} className="min-w-0 rounded-xl border border-rose-100 p-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-       <div className="min-w-0"><strong className="break-words">{v.name||"Visitor"} · {v.reference}</strong>
-        <p className="text-sm text-gray-600">{v.destination} · {v.purpose}</p></div>
-       <span className="w-fit rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-[#82172a]">{v.status}</span>
+      <div className="flex items-start gap-3">
+       <a href={"/api/staff/visitor-photo?visit="+v.id} target="_blank" rel="noreferrer" title="Open full-size photo">
+        <VisitorPhoto size="medium" src={"/api/staff/visitor-photo?visit="+v.id} alt={"Photo of "+(v.name||"visitor")}/>
+       </a>
+       <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0"><strong className="break-words">{v.name||"Visitor"} · {v.reference}</strong>
+         <p className="text-sm text-gray-600">{v.destination} · {v.purpose}</p></div>
+        <span className="w-fit rounded-full bg-rose-50 px-3 py-1 text-xs font-bold text-[#82172a]">{v.status}</span>
+       </div>
       </div>
       <div className="mt-3 grid grid-cols-1 gap-1 text-xs text-gray-500 sm:grid-cols-2">
        <span>Registered: {new Date(v.registeredAt).toLocaleString("en-PH")}</span>

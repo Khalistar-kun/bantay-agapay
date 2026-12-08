@@ -1,6 +1,6 @@
 import { NextRequest,NextResponse } from 'next/server'
 import { schoolDb,requireStaff,denyCrossOrigin,qrTokenPattern,noStore,safeText,
-  resolveRegistration,RESOLUTION_MESSAGES,type GuardianResolution } from '@/lib/server/client-compliance-db'
+  resolveRegistration,RESOLUTION_MESSAGES } from '@/lib/server/client-compliance-db'
 import { requiresGuardianCheck,UUID,VISITOR_TYPES,GUARDIAN_VISITOR_TYPES,validDate,FIELD_LABELS,BLOCKING_FIELDS,
   type GuardianMatchReport } from '@/lib/client-compliance'
 import { compareEnrolledFaces,faceComparisonConfigured } from '@/lib/biometrics/face-comparator'
@@ -49,19 +49,14 @@ function mismatchedFields(report:GuardianMatchReport|null){
   }
 }
 /** Every reason ordinary entry approval is currently blocked, in plain language for staff. */
-function entryBlockers(pr:PreRegistration,resolution:GuardianResolution|null,hasPhoto:boolean,hasReference:boolean):string[]{
+function entryBlockers(pr:PreRegistration,hasPhoto:boolean):string[]{
   const out:string[]=[]
-  const guardian=requiresGuardianCheck(pr.visitor_type,pr.purpose)
-  if(pr.status==='NEEDS_REVIEW')out.push('Flagged for review. An administrator must correct the details or clear the flag before entry can be approved.')
-  else if(pr.status!=='PRE_REGISTERED')out.push('This registration is already '+pr.status.replace(/_/g,' ').toLowerCase()+'.')
+  // The guard's own look at the photo is the check; an older "needs review" flag does not block entry.
+  if(pr.status!=='PRE_REGISTERED'&&pr.status!=='NEEDS_REVIEW')out.push('This registration is already '+pr.status.replace(/_/g,' ').toLowerCase()+'.')
   if(new Date(pr.expires_at).getTime()<=Date.now())out.push('This QR pass has expired. The visitor must register again, or an administrator may clear and extend it.')
   if(!hasPhoto)out.push('No registered photograph is available. Visual identity verification cannot be completed; do not treat this visitor as photo-verified.')
   if(pr.photo_review_status==='FAILED')out.push('A guard referred the photo for review because it did not match the person at the gate.')
   else if(pr.photo_review_status!=='PASSED')out.push('Compare the person at the gate with the registered photo, then record "Photo Checked".')
-  // The school registry is advisory: the guard sees the visitor face to face. The automated face
-  // comparison only applies when the visitor matched an enrolled guardian that has a reference photo.
-  if(guardian&&resolution?.matched&&hasReference&&faceComparisonConfigured()&&pr.biometric_status!=='MATCH')
-    out.push('Run the approved face comparison (required when the school has a comparison provider).')
   return out
 }
 
@@ -112,7 +107,7 @@ export async function GET(req:NextRequest){
         photoAvailable:hasPhoto,
         photoUrl:hasPhoto?'/api/staff/visitor-photo?pr='+pr.id:null,
         referencePhotoUrl:reference.url,
-        blockers:entryBlockers(pr,resolution,hasPhoto,Boolean(reference.url)),
+        blockers:entryBlockers(pr,hasPhoto),
         canAdminister:staff.role==='ADMIN',
         visitId:pr.visit_id,denialReason:pr.denial_reason
       }
@@ -189,15 +184,8 @@ export async function POST(req:NextRequest){
         return NextResponse.json({error:'Explicit photo decision required'},{status:400})
       if(decision==='PASSED'&&!await photoAvailable(db,pr.visitor_photo_path))
         return NextResponse.json({error:'No registered photograph is available, so the photo cannot be marked as checked.'},{status:422})
-      if(guardianVisit&&body.referenceReviewed!==true&&decision==='PASSED'){
-        const res=await resolveRegistration(db,pr)
-        const ref=res?.matched?await guardianReference(db,res.guardianId||pr.guardian_id):{url:null}
-        if(ref.url)return NextResponse.json({error:'Review the enrolled guardian reference photo before confirming'},{status:422})
-      }
-      if(decision==='PASSED'&&pr.status==='NEEDS_REVIEW')
-        return NextResponse.json({error:'This registration is flagged. An administrator must correct the details or clear the flag first.'},{status:403})
       const {error:save}=await db.from('pre_registrations')
-        .update({photo_review_status:decision,...(decision==='FAILED'?{status:'NEEDS_REVIEW'}:{}),
+        .update({photo_review_status:decision,...(decision==='FAILED'?{status:'NEEDS_REVIEW'}:{status:'PRE_REGISTERED'}),
           reviewed_by:staff.profileId,reviewed_at:new Date().toISOString()})
         .eq('id',pr.id).in('status',['PRE_REGISTERED','NEEDS_REVIEW'])
       if(save)return NextResponse.json({error:'Could not save photo review'},{status:500})
@@ -297,8 +285,7 @@ export async function POST(req:NextRequest){
     if(action==='approve'){
       const resolution=await resolveRegistration(db,pr)
       const hasPhoto=await photoAvailable(db,pr.visitor_photo_path)
-      const reference=guardianVisit?await guardianReference(db,resolution?.guardianId||pr.guardian_id):{url:null}
-      const blockers=entryBlockers(pr,resolution,hasPhoto,Boolean(reference.url))
+      const blockers=entryBlockers(pr,hasPhoto)
       if(blockers.length){
         if(pr.status==='PRE_REGISTERED')await db.from('security_incidents').insert({
           pre_registration_id:pr.id,category:resolution&&!resolution.matched?'GUARDIAN_MISMATCH':'PHOTO_REVIEW',
