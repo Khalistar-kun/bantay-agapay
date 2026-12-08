@@ -18,6 +18,7 @@ function moduleAt(file,stubs={}){
   :id==='@/lib/server/rate-limit'?{consumeRateLimit:async()=>true}
   :id==='@/lib/pass-expiry'?moduleAt('lib/pass-expiry.ts')
   :id==='@/lib/server/returning-visitor'?{loadGrantedPhoto:async()=>null}
+  :id==='@/lib/server/returning-pin'?{pinProblem:()=>null,anchorStillValid:async()=>false,moveAnchor:async()=>{},setPinIfAbsent:async()=>{}}
   :id==='@/lib/server/sms-gateway'?{smsGatewayConfigured:()=>true}
   :id==='@/lib/server/location-session'?{locationSessionCookie:()=>({name:'test',value:'signed',options:{}})}:require(id)),
    process:{env},Number,JSON,Date,Buffer,URL,console,Math,Intl},

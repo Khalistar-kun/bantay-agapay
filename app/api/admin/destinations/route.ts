@@ -73,7 +73,11 @@ export async function PATCH(request: NextRequest) {
   }
 
   const update: Record<string, unknown> = {}
-  if (active !== undefined) update.active = active === true
+  if (active !== undefined) {
+    // Strict boolean: a malformed value must never silently deactivate a destination.
+    if (typeof active !== "boolean") return NextResponse.json({ error: "Invalid active flag" }, { status: 400 })
+    update.active = active
+  }
   if (map_x !== undefined || map_y !== undefined) {
     // Pins are integer pixels on the campus map image; reject swapped/out-of-range/partial values.
     const pin = point({ x: map_x, y: map_y })
@@ -93,10 +97,14 @@ export async function PATCH(request: NextRequest) {
   }
   if (!Object.keys(update).length) return NextResponse.json({ error: "Nothing to update" }, { status: 400 })
 
-  const { error } = await supabase.from("destinations").update(update).eq("id", id)
+  const { data: updated, error } = await supabase.from("destinations").update(update).eq("id", id).select("id")
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+  // An update that matched no row used to report success, so a pin/activation silently did nothing.
+  if (!updated || updated.length === 0) {
+    return NextResponse.json({ error: "Destination not found" }, { status: 404 })
   }
 
   return NextResponse.json({ success: true })

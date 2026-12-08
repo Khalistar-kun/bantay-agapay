@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState} from "react"
 import Link from "next/link"
 import QRCode from "qrcode"
+import {QR_OPTIONS} from "@/lib/qr-style"
 
 type Staff={
  id:string;full_name:string;phone_number:string;position:string|null;
@@ -18,6 +19,7 @@ export default function PersonnelManagement(){
  const [phone,setPhone]=useState("")
  const [position,setPosition]=useState("")
  const [password,setPassword]=useState("")
+ const [showPw,setShowPw]=useState(false)
  const [inviteRole,setInviteRole]=useState<"ADMIN"|"SECURITY">("SECURITY")
  const [inviteUrl,setInviteUrl]=useState("")
  const [inviteExpiry,setInviteExpiry]=useState("")
@@ -33,7 +35,7 @@ export default function PersonnelManagement(){
  }
  useEffect(()=>{void load().catch(e=>setError(e.message))},[])
  useEffect(()=>{
-  if(inviteUrl&&qrRef.current)QRCode.toCanvas(qrRef.current,inviteUrl,{width:220,margin:2})
+  if(inviteUrl&&qrRef.current)QRCode.toCanvas(qrRef.current,inviteUrl,{...QR_OPTIONS,width:220})
     .catch(()=>setError("Invite QR could not be generated"))
  },[inviteUrl])
  async function send(method:"POST"|"PATCH",body:unknown){
@@ -48,8 +50,9 @@ export default function PersonnelManagement(){
   try{
    if(password.length<12)throw Error("Use a strong password of at least 12 characters.")
    await send("POST",{fullName:name,phoneNumber:phone,role,password,position})
-   setName("");setPhone("");setPassword("");setPosition("")
-   setNotice("Staff account created. Advise the employee to change their initial password securely.")
+   const created=name.replace(/\s+/g," ").trim()
+   setName("");setPhone("");setPassword("");setPosition("");setShowPw(false)
+   setNotice(`Staff account created. ${created} signs in at /login using their full name (not case-sensitive) or contact number ${phone}, with the initial password you just set. Share the password privately.`)
    await load()
   }catch(e){setError(e instanceof Error?e.message:"Cannot create account")}
   finally{setBusy(false)}
@@ -101,7 +104,8 @@ export default function PersonnelManagement(){
        <input value={position} maxLength={120} onChange={e=>setPosition(e.target.value)} className={input+" mt-1"} placeholder="School Administrator / Guard"/></label>
      </div>
      <label className="block text-sm font-semibold">Initial Password (12+ characters)
-      <input type="password" required minLength={12} autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} className={input+" mt-1"}/>
+      <input type={showPw?"text":"password"} required minLength={12} maxLength={72} autoComplete="off" data-lpignore="true" value={password} onChange={e=>setPassword(e.target.value)} className={input+" mt-1"}/>
+      <span className="mt-1 flex items-center gap-2 text-xs font-normal text-gray-600"><input type="checkbox" checked={showPw} onChange={e=>setShowPw(e.target.checked)}/> Show password so you can confirm exactly what the employee must type (browser autofill can silently insert a saved password)</span>
      </label>
      <button disabled={busy} className="w-full rounded-xl bg-[#82172a] px-5 py-3.5 text-sm font-bold text-white">Create Staff Account</button>
     </form>

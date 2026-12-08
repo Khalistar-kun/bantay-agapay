@@ -23,6 +23,8 @@ interface RegistrationRecord {
   purpose: string
   status: string
   submitted_at: string
+  expires_at: string
+  expired: boolean
   destination: string
   photoUrl: string | null
 }
@@ -55,6 +57,38 @@ export default function VisitorRecordsPage() {
   }, [])
 
   useEffect(() => { void fetchRecords(view, query) }, [view]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [busyId, setBusyId] = useState("")
+  async function passAction(id: string, action: "invalidate" | "extend") {
+    let note = ""
+    if (action === "invalidate") {
+      note = (window.prompt("Why is this pass being invalidated? (recorded in the audit log)") || "").trim()
+      if (note.length < 3) return
+    } else if (!window.confirm("Extend this pass by 24 hours?")) return
+    setBusyId(id); setError("")
+    try {
+      const res = await fetch("/api/admin/visitors", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action, note }) })
+      const data = await res.json()
+      if (!res.ok) throw Error(data.error || "The pass could not be updated")
+      await fetchRecords("registrations", query)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The pass could not be updated")
+    } finally { setBusyId("") }
+  }
+
+  const [notice, setNotice] = useState("")
+  async function resetPin(key: string, target: { id?: string; contactNumber?: string }, number: string) {
+    if (!window.confirm("Reset the returning-visitor PIN for " + number + "? The visitor will register normally and can set a new PIN. This is recorded in the audit log.")) return
+    setBusyId(key); setError(""); setNotice("")
+    try {
+      const res = await fetch("/api/admin/visitors", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...target, action: "reset_pin" }) })
+      const data = await res.json()
+      if (!res.ok) throw Error(data.error || "The PIN could not be reset")
+      setNotice(data.hadPin ? "PIN reset for " + number + "." : "No PIN was set for " + number + "; any sign-in lock was cleared.")
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The PIN could not be reset")
+    } finally { setBusyId("") }
+  }
 
   const tab = (v: View, label: string) => (
     <button type="button" onClick={() => setView(v)} aria-pressed={view === v}
@@ -90,6 +124,7 @@ export default function VisitorRecordsPage() {
           <button type="submit" className="px-6 py-2 bg-[#82172a] text-white rounded-lg font-semibold">Search</button>
         </form>
 
+        {notice && <p role="status" className="mb-4 rounded-xl bg-green-50 p-4 text-sm text-green-900">{notice}</p>}
         {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-sm text-red-900">{error}</p>}
         {loading ? (
           <div className="text-center py-12">
@@ -112,8 +147,15 @@ export default function VisitorRecordsPage() {
                 </div>
                 <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
                   <span className={"rounded-full px-3 py-1 text-xs font-bold " + (r.status === "NEEDS_REVIEW" ? "bg-red-100 text-red-900" : "bg-[#f3e5e9] text-[#82172a]")}>
-                    {r.status.replace(/_/g, " ")}
+                    {r.expired && (r.status === "PRE_REGISTERED" || r.status === "NEEDS_REVIEW") ? "EXPIRED" : r.status.replace(/_/g, " ")}
                   </span>
+                  {(r.status === "PRE_REGISTERED" || r.status === "NEEDS_REVIEW") && <>
+                    <p className="text-xs text-gray-500">{r.expired ? "Expired" : "Valid until"} {new Date(r.expires_at).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}</p>
+                    <div className="flex gap-3 text-sm font-semibold">
+                      <button type="button" disabled={busyId === r.id} onClick={() => void passAction(r.id, "extend")} className="text-[#82172a] underline disabled:opacity-50">Extend 24h</button>
+                      <button type="button" disabled={busyId === r.id} onClick={() => void passAction(r.id, "invalidate")} className="text-red-800 underline disabled:opacity-50">Invalidate pass</button>
+                    </div></>}
+                  <button type="button" disabled={busyId === "pin-" + r.id} onClick={() => void resetPin("pin-" + r.id, { id: r.id }, r.contact_number)} className="text-sm font-semibold text-[#82172a] underline disabled:opacity-50">Reset PIN</button>
                   {(r.status === "PRE_REGISTERED" || r.status === "NEEDS_REVIEW") &&
                     <Link href={"/security/gate?id=" + encodeURIComponent(r.id)} className="text-sm font-semibold text-[#82172a] underline">
                       {r.status === "NEEDS_REVIEW" ? "Review & approve" : "Open record"}
@@ -137,6 +179,7 @@ export default function VisitorRecordsPage() {
                 <div className="text-sm text-gray-500 sm:text-right">
                   <p>{v.visit_count} visit{v.visit_count === 1 ? "" : "s"}</p>
                   {v.last_status && <p className="mt-1">Last status: {v.last_status}</p>}
+                  <button type="button" disabled={busyId === "pin-" + v.id} onClick={() => void resetPin("pin-" + v.id, { contactNumber: v.contact_number }, v.contact_number)} className="mt-1 font-semibold text-[#82172a] underline disabled:opacity-50">Reset PIN</button>
                 </div>
               </div>
             ))}

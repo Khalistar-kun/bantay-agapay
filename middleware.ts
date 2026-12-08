@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 
-function redirectTo(request: NextRequest, pathname: string) {
+function redirectTo(request: NextRequest, pathname: string, search = "") {
   const destination = request.nextUrl.clone()
   // Next's internal request URL may be localhost behind the HTTPS tunnel.
   // Keep redirects on the host that the browser is actually using.
@@ -12,7 +12,7 @@ function redirectTo(request: NextRequest, pathname: string) {
     destination.port = external.port
   }
   destination.pathname = pathname
-  destination.search = ""
+  destination.search = search
   return NextResponse.redirect(destination)
 }
 
@@ -41,7 +41,7 @@ export async function middleware(request: NextRequest) {
     .single()
 
   if (!session || new Date(session.expires_at) < new Date()) {
-    return redirectTo(request, "/login")
+    return redirectTo(request, "/login", "?expired=1")
   }
 
   const { data: profile } = await supabase

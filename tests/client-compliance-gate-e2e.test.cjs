@@ -136,6 +136,7 @@ function setup({guardian=true,match=true,biometric='MATCH',provider=true}={}){
   '@/lib/server/sms-gateway':{smsGatewayConfigured:()=>true},
   '@/lib/pass-expiry':transpile('lib/pass-expiry.ts',{}),
   '@/lib/server/returning-visitor':{loadGrantedPhoto:async()=>null},
+  '@/lib/server/returning-pin':{pinProblem:()=>null,anchorStillValid:async()=>false,moveAnchor:async()=>{},setPinIfAbsent:async()=>{}},
   '@/lib/server/location-session':{locationSessionCookie:()=>({name:'test',value:'signed',options:{}})},
   '@/lib/biometrics/face-comparator':{compareEnrolledFaces:async()=>cfg.provider,faceComparisonConfigured:()=>cfg.providerConfigured}
  }

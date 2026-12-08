@@ -23,18 +23,22 @@ export function returningHmac(value: string): string {
 }
 export const returningPhoneHash = (phone: string) => returningHmac('phone|' + phone)
 
-type GrantPayload = { ph: string; pp: string | null; exp: number }
+type GrantPayload = { ph: string; pp: string | null; exp: number; ar?: string }
 const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
 
-/** Short-lived signed proof that this phone passed SMS verification (and may reuse one stored photo). */
-export function signReturningGrant(phone: string, photoPath: string | null): string {
+/**
+ * Short-lived signed proof that this phone passed verification (and may reuse one stored photo).
+ * A PIN grant also carries the anchor registration id: saved details may then only come from that row.
+ */
+export function signReturningGrant(phone: string, photoPath: string | null, anchorId?: string): string {
   const payload: GrantPayload = {
-    ph: returningPhoneHash(phone), pp: photoPath, exp: Math.floor(Date.now() / 1000) + GRANT_TTL_SECONDS
+    ph: returningPhoneHash(phone), pp: photoPath, exp: Math.floor(Date.now() / 1000) + GRANT_TTL_SECONDS,
+    ...(anchorId ? { ar: anchorId } : {})
   }
   const body = b64(JSON.stringify(payload))
   return 'g1.' + body + '.' + returningHmac('returning-grant-v1|' + body)
 }
-export function verifyReturningGrant(token: unknown, phone: string): { photoPath: string | null } | null {
+export function verifyReturningGrant(token: unknown, phone: string): { photoPath: string | null; anchorId: string | null } | null {
   if (typeof token !== 'string' || token.length > 1500) return null
   const parts = token.split('.')
   if (parts.length !== 3 || parts[0] !== 'g1') return null
@@ -48,7 +52,8 @@ export function verifyReturningGrant(token: unknown, phone: string): { photoPath
     if (ph.length !== mine.length || !crypto.timingSafeEqual(ph, mine)) return null
     if (payload.pp !== null && (typeof payload.pp !== 'string' || !payload.pp.startsWith(STORED_PHOTO_PREFIX) || payload.pp.includes('..')))
       return null
-    return { photoPath: payload.pp }
+    if (payload.ar !== undefined && (typeof payload.ar !== 'string' || !/^[0-9a-f-]{36}$/i.test(payload.ar))) return null
+    return { photoPath: payload.pp, anchorId: payload.ar ?? null }
   } catch { return null }
 }
 
@@ -104,6 +109,30 @@ export async function loadReturningProfile(db: Db, phone: string): Promise<{ pro
       studentSection: withGuardian?.student_section ?? null, lastVisitAt: latest.submitted_at
     },
     photoPath: photoRow?.visitor_photo_path ?? null
+  }
+}
+
+/**
+ * PIN flow: the saved profile comes ONLY from the anchor registration (the one created when the PIN was
+ * set, bound to this exact number). Older records for the same number are never read, so a PIN can only
+ * unlock data it created.
+ */
+export async function loadAnchorProfile(db: Db, phone: string, anchorId: string): Promise<{ profile: ReturningProfile | null; photoPath: string | null }> {
+  const { data: r, error } = await db.from('pre_registrations').select(
+    'full_name,visitor_type,visitor_photo_path,photo_review_status,status,submitted_at,guardian_birth_date,guardian_address,student_full_name,student_grade,student_section'
+  ).eq('id', anchorId).eq('contact_number', phone).maybeSingle()
+  if (error) throw Error('Visitor records unavailable')
+  if (!r) return { profile: null, photoPath: null }
+  const type = (VISITOR_TYPES as readonly string[]).includes(r.visitor_type || '') ? (r.visitor_type as string) : 'Guest'
+  const fresh = new Date(r.submitted_at).getTime() >= Date.now() - REUSE_PHOTO_MAX_DAYS * 86400_000
+  const photoOk = r.visitor_photo_path?.startsWith(STORED_PHOTO_PREFIX) && r.photo_review_status !== 'FAILED' && r.status !== 'DENIED' && fresh
+  return {
+    profile: {
+      fullName: r.full_name, visitorType: type, birthDate: r.guardian_birth_date ?? null, address: r.guardian_address ?? null,
+      studentName: r.student_full_name ?? null, studentGrade: r.student_grade ?? null, studentSection: r.student_section ?? null,
+      lastVisitAt: r.submitted_at
+    },
+    photoPath: photoOk ? r.visitor_photo_path : null
   }
 }
 

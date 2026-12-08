@@ -53,7 +53,7 @@ export default function AdministratorDashboard(){
   }catch{}
  }
  useEffect(()=>{void load();void fetchMe()},[])
- async function logout(){await fetch("/api/auth/logout",{method:"POST"});router.replace("/login?signedout=1")}
+ async function logout(){try{await fetch("/api/auth/logout",{method:"POST"})}finally{router.replace("/login?signedout=1")}}
  const max=Math.max(1,...(activity?.series||[]).map(x=>Math.max(x.registrations,x.entries,x.exits)))
  const tiles=[
   {label:"Registered Visits Today",number:stats.todayVisitors,info:"Actual visit records created today"},

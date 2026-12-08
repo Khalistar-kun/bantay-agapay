@@ -15,6 +15,13 @@ type Pass={
 const asPH=(value:string)=>new Date(value).toLocaleString("en-PH",{
   timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"short"
 })
+/** Plain-language time left, from the server-confirmed expiry. Only used for display. */
+const timeLeft=(expiresAt:string,nowMs:number)=>{
+  const mins=Math.max(0,Math.floor((new Date(expiresAt).getTime()-nowMs)/60000))
+  const d=Math.floor(mins/1440),h=Math.floor((mins%1440)/60),m=mins%60
+  return d>0?d+"d "+h+"h":h>0?h+"h "+m+"m":m+"m"
+}
+const SOON_MS=6*3600_000
 const progress=[
   {label:"Registered",detail:"Registration received"},
   {label:"Gate review",detail:"Photo and identity review"},
@@ -35,6 +42,8 @@ export default function VisitorPassPage(){
   const [offline,setOffline]=useState(false)
   const [unreachable,setUnreachable]=useState(false)
   const busyRef=useRef(false)
+  const [nowMs,setNowMs]=useState(()=>Date.now())
+  useEffect(()=>{const t=window.setInterval(()=>setNowMs(Date.now()),30000);return()=>window.clearInterval(t)},[])
 
   const refresh=useCallback(async()=>{
     if(!validToken||busyRef.current)return
@@ -90,15 +99,19 @@ export default function VisitorPassPage(){
   const canPresent=Boolean(qr&&pass&&!closed)
   const showFallbackQr=Boolean(qr&&!pass&&!loading&&unreachable)
   const step=exited?3:admitted?2:pass?1:0
+  const expiringSoon=Boolean(pass&&pending&&!expired&&new Date(pass.expiresAt).getTime()-nowMs<=SOON_MS)
   const stateText=expired?"EXPIRED":needsReview?"NEEDS SCHOOL REVIEW":
     admitted?"CHECKED IN":exited?"CHECKED OUT":
     pass?.status==="PRE_REGISTERED"?"PENDING GATE APPROVAL":
-    pass?.status==="DENIED"?"ENTRY DENIED":pass?.status.replace(/_/g," ")||"UNAVAILABLE"
+    pass?.status==="DENIED"?"PASS DENIED OR INVALIDATED":pass?.status.replace(/_/g," ")||"UNAVAILABLE"
 
   return <main className="min-h-screen w-full min-w-0 overflow-x-clip bg-[#faf5f7] px-3 py-6 text-[#30202a] sm:px-6">
     <div className="mx-auto max-w-[740px] space-y-5">
       <header className="rounded-2xl bg-gradient-to-br from-[#b52e4c] via-[#82172a] to-[#471320] p-6 text-white sm:p-8">
-        <p className="text-xs font-bold uppercase tracking-widest text-[#f4d6db]">Bantay-Agapay · Visitor QR</p>
+        <div className="flex items-center gap-3">
+          <img src="/client-demo/bantay-agapay-logo.png" alt="Bantay-Agapay logo" width={48} height={48} className="h-12 w-12 rounded-full bg-white object-contain p-0.5"/>
+          <p className="text-xs font-bold uppercase tracking-widest text-[#f4d6db]">Bantay-Agapay · Visitor QR</p>
+        </div>
         <h1 className="mt-2 text-3xl font-extrabold">My School Visit Pass</h1>
         <p className="mt-2 text-sm text-[#fff1f1]">Save your QR before visiting. School security must verify your identity and scan the pass before entry.</p>
       </header>
@@ -163,12 +176,21 @@ export default function VisitorPassPage(){
             {[
               ["Visitor",pass.name],["Purpose",pass.purpose],["Destination",pass.destination],
               ["Building",pass.building||"Ask the guard"],["Registered",asPH(pass.submittedAt)],
-              ["Original QR expiry",asPH(pass.expiresAt)]
+              [pending||expired?(expired?"QR expired on":"Valid until"):"Original QR expiry",asPH(pass.expiresAt)+" (Philippine time)"]
             ].map(([label,value])=><div key={label} className="min-w-0">
               <dt className="text-xs font-bold uppercase text-gray-500">{label}</dt>
               <dd className="mt-1 break-words font-semibold">{value}</dd>
             </div>)}
           </dl>
+          {pending&&!expired&&<p role="status" className={"mt-5 rounded-xl p-3 text-sm font-semibold "+(expiringSoon?"bg-amber-100 text-amber-950":"bg-emerald-50 text-emerald-900")}>
+            {expiringSoon?"Expiring soon: ":"Valid: "}{timeLeft(pass.expiresAt,nowMs)} left. After {asPH(pass.expiresAt)} this QR can no longer be used to enter.
+          </p>}
+          {expired&&<p role="alert" className="mt-5 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-900">
+            This QR expired on {asPH(pass.expiresAt)} and will not be accepted for entry. Register again, or ask school security.
+          </p>}
+          {pass.status==="DENIED"&&<p role="alert" className="mt-5 rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-900">
+            This pass was denied or invalidated by the school and cannot be used. Ask school security if you think this is a mistake.
+          </p>}
           {pending&&!expired&&<p className={
             "mt-5 rounded-xl p-4 text-sm "+(needsReview?"bg-red-50 text-red-900":"bg-amber-50 text-amber-950")
           }>

@@ -148,6 +148,9 @@ export default function VisitPage() {
             >
               Start Registration
             </button>
+            <a href="/visit/returning" className="mt-3 block w-full text-center rounded-lg border border-primary-600 text-primary-700 font-semibold py-3 hover:bg-primary-50 transition">
+              Returning visitor? Quick registration
+            </a>
           </div>
         </div>
       </div>

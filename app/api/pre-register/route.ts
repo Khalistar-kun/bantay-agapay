@@ -5,7 +5,8 @@ import { PHONE,PURPOSES,VISITOR_TYPES,requiresGuardianCheck,validDate,parsePhoto
 import { consumeRateLimit } from '@/lib/server/rate-limit'
 import {locationSessionCookie} from '@/lib/server/location-session'
 import { faceComparisonConfigured } from '@/lib/biometrics/face-comparator'
-import { loadGrantedPhoto } from '@/lib/server/returning-visitor'
+import { loadAnchorProfile,loadGrantedPhoto,loadReturningProfile,verifyReturningGrant } from '@/lib/server/returning-visitor'
+import { anchorStillValid,moveAnchor,pinProblem,setPinIfAbsent } from '@/lib/server/returning-pin'
 import { isPassExpired } from '@/lib/pass-expiry'
 
 export const dynamic='force-dynamic'
@@ -39,6 +40,24 @@ export async function POST(req:NextRequest){
     const raw=await req.text()
     if(raw.length>780_000)return NextResponse.json({error:'Photo or form is too large'},{status:413})
     const body=JSON.parse(raw)
+    if(!body||typeof body!=='object'||Array.isArray(body))return NextResponse.json({error:'Invalid request'},{status:400})
+    // Simplified returning-visitor registration: only purpose and destination come from the client.
+    // Identity and guardian/student details are re-derived from the stored record of the SMS-verified
+    // number; client-supplied copies of them are ignored.
+    if(body.useSavedDetails===true){
+      const savedGrant=typeof body.contactNumber==='string'&&PHONE.test(body.contactNumber)?verifyReturningGrant(body.reusePhotoGrant,body.contactNumber):null
+      if(!savedGrant)
+        return NextResponse.json({error:'Your verification expired. Please sign in again or enter your details.'},{status:401})
+      // A PIN grant only ever unlocks its own anchor registration (and only while the PIN still exists).
+      if(savedGrant.anchorId&&!await anchorStillValid(schoolDb(),body.contactNumber,savedGrant.anchorId))
+        return NextResponse.json({error:'Your sign-in expired. Please sign in again or enter your details.'},{status:401})
+      const {profile}=savedGrant.anchorId
+        ?await loadAnchorProfile(schoolDb(),body.contactNumber,savedGrant.anchorId)
+        :await loadReturningProfile(schoolDb(),body.contactNumber)
+      if(!profile)return NextResponse.json({error:'No saved details were found. Please enter your details.'},{status:400})
+      Object.assign(body,{fullName:profile.fullName,visitorType:profile.visitorType,birthDate:profile.birthDate,
+        address:profile.address,studentName:profile.studentName,studentGrade:profile.studentGrade,studentSection:profile.studentSection})
+    }
     const fullName=safeText(body.fullName,3,200)
     const contactNumber=body.contactNumber
     const visitorType=body.visitorType
@@ -71,6 +90,12 @@ export async function POST(req:NextRequest){
       if(!validDate(birthDate)||!address||!studentName||!grade||!section)
         return NextResponse.json({error:'Guardian and student details are required'},{status:400})
     }
+    // Optional PIN for faster registration next time. Validated BEFORE anything is stored; never logged or echoed.
+    const wantsPin=typeof body.pin==='string'&&body.pin!==''
+    if(wantsPin){
+      const problem=pinProblem(body.pin,body.pinConfirm)
+      if(problem)return NextResponse.json({error:problem},{status:400})
+    }
     // SMS one-time-code verification was retired (school decision, 2026-12-06). Abuse is
     // bounded by the rate limits below; identity is established at the gate by the guard.
     try{
@@ -82,6 +107,9 @@ export async function POST(req:NextRequest){
       return NextResponse.json({error:'Registration safety checks are temporarily unavailable. Contact the school.'},{status:503})
     }
     const db=schoolDb()
+    const grantInfo=typeof body.reusePhotoGrant==='string'&&body.reusePhotoGrant?verifyReturningGrant(body.reusePhotoGrant,contactNumber):null
+    if(grantInfo?.anchorId&&!await anchorStillValid(db,contactNumber,grantInfo.anchorId))
+      return NextResponse.json({error:'Your sign-in expired. Please sign in again or enter your details.'},{status:401})
     if(!photo){
       photo=await loadGrantedPhoto(db,reuseGrant,contactNumber)
       if(!photo)return NextResponse.json({error:'Your saved photo could not be reused. Please take a new photo.'},{status:400})
@@ -130,6 +158,10 @@ export async function POST(req:NextRequest){
       await db.storage.from('visitor-faces').remove([photoPath])
       return NextResponse.json({error:'Unable to save pre-registration'},{status:500})
     }
+    // PIN: stored only when the number has none (never overwritten), silently, so the response cannot reveal
+    // whether a PIN existed. A PIN-signed-in visitor's newest registration becomes the anchor (details stay current).
+    if(grantInfo?.anchorId)await moveAnchor(db,contactNumber,grantInfo.anchorId,id)
+    else if(wantsPin)await setPinIfAbsent(db,contactNumber,body.pin,id)
     // Never expose whether a student's information matched in public responses.
     // The location cookie is issued ONLY after registration succeeds; the QR token alone never suffices.
     // This grants no tracking consent; it merely protects a future opt-in.

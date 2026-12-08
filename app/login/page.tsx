@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { ShieldCheck, ArrowLeft, ArrowRight, CheckCircle2, ClipboardList, QrCode, User, Lock } from "lucide-react"
+import { ShieldCheck, ArrowLeft, ArrowRight, CheckCircle2, ClipboardList, QrCode, User, Lock, School } from "lucide-react"
 
 export default function LoginPage() {
   const router = useRouter()
@@ -58,7 +58,7 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#faf6f8]">
+    <main className="min-h-screen overflow-x-hidden bg-[#faf6f8] [&_a:focus-visible]:outline [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-2 [&_a:focus-visible]:outline-[#82172a] [&_button:focus-visible]:outline [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[#82172a]">
       <header className="border-b border-[#f3e5e9] bg-white">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
           <Link href="/" className="flex min-w-0 items-center gap-3 rounded-lg">
@@ -70,6 +70,11 @@ export default function LoginPage() {
       </header>
 
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
+        <div className="mb-8 max-w-2xl">
+          <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#f3e5e9] bg-white px-3 py-1.5 text-xs font-semibold uppercase tracking-widest text-[#82172a]"><School className="h-4 w-4" aria-hidden="true" /> Welcome to AFGBMTS</p>
+          <p className="text-3xl font-bold leading-tight tracking-tight text-[#471320] sm:text-5xl">A warm welcome.<br /><span className="text-[#82172a]">A safer campus.</span></p>
+          <p className="mt-3 text-base leading-relaxed text-gray-600">Bantay-Agapay is the visitor monitoring and campus wayfinding system of Assemblywoman Felicita G. Bernardino Memorial Trade School. Staff sign in here; visitors can register in a few taps.</p>
+        </div>
         {signedOut && (
           <div role="status" className="mb-6 flex items-start gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
@@ -161,7 +166,7 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <footer className="border-t border-[#f3e5e9] px-4 py-6 text-center text-xs text-gray-600">Bantay-Agapay · AFGBMTS Visitor Monitoring &amp; Campus Wayfinding</footer>
+      <footer className="border-t border-[#f3e5e9] bg-white px-4 py-6 text-center text-xs text-gray-600"><p className="font-semibold text-[#471320]">Bantay-Agapay · AFGBMTS Visitor Monitoring &amp; Campus Wayfinding</p><p className="mt-1">Lias, Marilao, Bulacan</p></footer>
     </main>
   )
 }

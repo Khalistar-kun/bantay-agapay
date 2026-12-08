@@ -100,7 +100,8 @@ export function ProfilePhotoPrompt({ onDone }: { onDone: () => void }) {
         <div className="relative bg-gray-900 rounded-lg overflow-hidden aspect-square mb-4">
           {/* The video stays mounted (hidden while reviewing) so Retake shows the live stream again
               instead of a detached element with no srcObject. */}
-          <video ref={videoRef} autoPlay muted playsInline
+          {/* Live preview is mirrored like a selfie (same as the visitor flow); the captured JPEG is not. */}
+          <video ref={videoRef} autoPlay muted playsInline style={{ transform: "scaleX(-1)" }}
             className={"w-full h-full object-cover " + (captured ? "hidden" : "")} />
           {captured && <img src={captured} alt="Captured profile" className="w-full h-full object-cover" />}
         </div>
