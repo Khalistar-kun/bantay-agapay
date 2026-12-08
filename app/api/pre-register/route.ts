@@ -5,6 +5,8 @@ import { PHONE,PURPOSES,VISITOR_TYPES,requiresGuardianCheck,validDate,parsePhoto
 import { consumeRateLimit } from '@/lib/server/rate-limit'
 import {locationSessionCookie} from '@/lib/server/location-session'
 import { faceComparisonConfigured } from '@/lib/biometrics/face-comparator'
+import { loadGrantedPhoto } from '@/lib/server/returning-visitor'
+import { isPassExpired } from '@/lib/pass-expiry'
 
 export const dynamic='force-dynamic'
 
@@ -22,6 +24,7 @@ export async function GET(req:NextRequest){
     return NextResponse.json({
       pass:{reference:data.reference_number,name:data.full_name,type:data.visitor_type,purpose:data.purpose,
         status:data.status,submittedAt:data.submitted_at,expiresAt:data.expires_at,
+        expired:isPassExpired(data.expires_at),
         destination:dest?.name||'',building:dest?.building||'',checkedIn:Boolean(data.visit_id),
         notice:consentNotice()}
     },{headers:noStore})
@@ -50,8 +53,10 @@ export async function POST(req:NextRequest){
         :'Complete all required registration information'},{status:400})
     const detail=purpose==='Other'?safeText(purposeOther,3,180):purpose
     if(!detail)return NextResponse.json({error:'Please specify your purpose of visit'},{status:400})
-    const photo=parsePhoto(body.facePhoto)
-    if(!photo)return NextResponse.json({error:'A valid face JPEG is required'},{status:400})
+    // A returning visitor (SMS-verified lookup) may reuse their stored photo instead of capturing a new one.
+    let photo=parsePhoto(body.facePhoto)
+    const reuseGrant=photo?null:body.reusePhotoGrant
+    if(!photo&&typeof reuseGrant!=='string')return NextResponse.json({error:'A valid face JPEG is required'},{status:400})
     const guardianVisit=requiresGuardianCheck(visitorType,purpose)
     if(guardianVisit && visitorType!=='Parent' && visitorType!=='Guardian')
       return NextResponse.json({error:'For "Visit Student" or "Child Emergency", choose Parent or Guardian as your visitor type'},{status:400})
@@ -77,6 +82,10 @@ export async function POST(req:NextRequest){
       return NextResponse.json({error:'Registration safety checks are temporarily unavailable. Contact the school.'},{status:503})
     }
     const db=schoolDb()
+    if(!photo){
+      photo=await loadGrantedPhoto(db,reuseGrant,contactNumber)
+      if(!photo)return NextResponse.json({error:'Your saved photo could not be reused. Please take a new photo.'},{status:400})
+    }
     const {data:destination,error:dError}=await db.from('destinations')
       .select('id').eq('id',destinationId).eq('active',true).maybeSingle()
     if(dError||!destination)return NextResponse.json({error:'Destination unavailable'},{status:400})

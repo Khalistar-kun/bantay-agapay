@@ -46,11 +46,11 @@ export async function middleware(request: NextRequest) {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("role, active")
+    .select("role, active, status")
     .eq("id", session.profile_id)
     .single()
 
-  if (!profile || !profile.active) {
+  if (!profile || !profile.active || profile.status !== "APPROVED") {
     return redirectTo(request, "/login")
   }
 

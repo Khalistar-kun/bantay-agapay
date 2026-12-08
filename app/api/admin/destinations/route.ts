@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js"
 import { NextRequest, NextResponse } from "next/server"
 import { verifyStaff } from "@/lib/auth/verifyStaff"
+import { point } from "@/lib/wayfinding"
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || "",
@@ -73,8 +74,13 @@ export async function PATCH(request: NextRequest) {
 
   const update: Record<string, unknown> = {}
   if (active !== undefined) update.active = active === true
-  if (map_x !== undefined) update.map_x = map_x
-  if (map_y !== undefined) update.map_y = map_y
+  if (map_x !== undefined || map_y !== undefined) {
+    // Pins are integer pixels on the campus map image; reject swapped/out-of-range/partial values.
+    const pin = point({ x: map_x, y: map_y })
+    if (!pin) return NextResponse.json({ error: "Invalid map position" }, { status: 400 })
+    update.map_x = pin.x
+    update.map_y = pin.y
+  }
   // Building notes shown to visitors when they choose this destination during pre-registration.
   for (const [key, value, max] of [["description", description, 1000], ["landmark", landmark, 300]] as const) {
     if (value === undefined) continue

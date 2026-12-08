@@ -135,6 +135,16 @@ export default function CampusWayfindingEditor() {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not save pin") }
     finally { setSaving(false) }
   }
+  async function activateSelected() {
+    if (!selected) return
+    setSaving(true); setError(""); setNotice("")
+    try {
+      await requestWrite("/api/admin/destinations", "PATCH", { id: selected.id, active: true })
+      setDestinations(old => old.map(d => d.id === selected.id ? { ...d, active: true } : d))
+      setNotice(selected.name + " is now active and selectable by visitors.")
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not activate destination") }
+    finally { setSaving(false) }
+  }
   async function saveRoute(published: boolean) {
     if (!selected) return
     if (!gate || !end) { setError("Set the main gate and destination pin first."); return }
@@ -233,6 +243,8 @@ export default function CampusWayfindingEditor() {
                   {line.slice(1, -1).map((p,i)=><g key={i}><circle cx={p.x} cy={p.y} r="12" fill="#fff" stroke="#82172a" strokeWidth="4"/><text x={p.x} y={p.y+5} textAnchor="middle" fontSize="12" fontWeight="bold" fill="#82172a">{i+1}</text></g>)}
                   {(mode === "calibrate" || mode === "view") && controls.map((c, i) => <g key={"c" + i}><rect x={c.x - 13} y={c.y - 13} width="26" height="26" fill="#1d4ed8" stroke="white" strokeWidth="5"/><text x={c.x} y={c.y + 6} textAnchor="middle" fontSize="16" fontWeight="bold" fill="white">{i + 1}</text></g>)}
                   {mode === "calibrate" && calPixel && <g><circle cx={calPixel.x} cy={calPixel.y} r="20" fill="none" stroke="#1d4ed8" strokeWidth="6"/><line x1={calPixel.x - 30} y1={calPixel.y} x2={calPixel.x + 30} y2={calPixel.y} stroke="#1d4ed8" strokeWidth="3"/><line x1={calPixel.x} y1={calPixel.y - 30} x2={calPixel.x} y2={calPixel.y + 30} stroke="#1d4ed8" strokeWidth="3"/></g>}
+                  {destinations.filter(d => d.id !== selectedId && d.map_x !== null && d.map_y !== null).map(d =>
+                    <g key={"pin" + d.id}><circle cx={Number(d.map_x)} cy={Number(d.map_y)} r="9" fill={d.active ? "#82172a" : "#6b7280"} fillOpacity="0.55" stroke="white" strokeWidth="3"/></g>)}
                   {drawnGate && <g><circle cx={drawnGate.x} cy={drawnGate.y} r="18" fill="#148359" stroke="white" strokeWidth="6"/><text x={drawnGate.x+24} y={drawnGate.y-18} fontSize="25" fontWeight="bold" fill="#148359" stroke="white" strokeWidth="4" paintOrder="stroke">START · GATE</text></g>}
                   {drawnEnd && <g><circle cx={drawnEnd.x} cy={drawnEnd.y} r="18" fill="#82172a" stroke="white" strokeWidth="6"/><text x={drawnEnd.x+24} y={drawnEnd.y-18} fontSize="25" fontWeight="bold" fill="#82172a" stroke="white" strokeWidth="4" paintOrder="stroke">DESTINATION</text></g>}
                 </svg>
@@ -251,6 +263,10 @@ export default function CampusWayfindingEditor() {
                   {destinations.map(d => <option key={d.id} value={d.id}>{d.name}{!d.active ? " (inactive)" : ""}</option>)}
                 </select>
                 <div className="text-xs text-gray-500">{selected?.building || "No building"} · {selected?.floor || "Floor unspecified"} · {selected?.room || "Room unspecified"}</div>
+                {selected && !selected.active && <div className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+                  This destination is <strong>inactive</strong>: it is hidden from visitor registration and its route cannot be published.
+                  <button type="button" disabled={saving} className={buttonStyle + " mt-2 w-full bg-[#82172a] text-white"} onClick={activateSelected}>Activate destination</button>
+                </div>}
                 <div className="text-xs font-semibold">{livePublished ? <span className="text-emerald-700">✓ Approved route is published</span> : storedRoute?.published ? <span className="text-amber-700">⚠ Review required: coordinates changed</span> : <span className="text-amber-700">Draft / unpublished walking route</span>}</div>
               </div>
               <div className="space-y-3 border-t pt-4">

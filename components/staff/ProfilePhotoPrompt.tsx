@@ -11,13 +11,18 @@ export function ProfilePhotoPrompt({ onDone }: { onDone: () => void }) {
 
   useEffect(() => {
     let stream: MediaStream | null = null
+    let disposed = false
 
     const startCamera = async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false })
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream
-          setReady(true)
+        const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false })
+        if (disposed) { media.getTracks().forEach((track) => track.stop()); return }
+        stream = media
+        const video = videoRef.current
+        if (video) {
+          video.srcObject = media
+          await video.play()
+          if (!disposed) setReady(true)
         }
       } catch (err) {
         setError("Camera access denied. Please allow camera access to continue.")
@@ -27,6 +32,7 @@ export function ProfilePhotoPrompt({ onDone }: { onDone: () => void }) {
     startCamera()
 
     return () => {
+      disposed = true
       stream?.getTracks().forEach((track) => track.stop())
     }
   }, [])
@@ -35,13 +41,22 @@ export function ProfilePhotoPrompt({ onDone }: { onDone: () => void }) {
     const video = videoRef.current
     if (!video) return
 
+    if (!video.videoWidth || !video.videoHeight) {
+      setError("Camera is not ready yet. Please wait a moment and try again.")
+      return
+    }
+
+    // Square center crop = exactly what the aspect-square object-cover preview shows.
+    const side = Math.min(video.videoWidth, video.videoHeight)
     const canvas = document.createElement("canvas")
-    canvas.width = video.videoWidth || 640
-    canvas.height = video.videoHeight || 480
+    canvas.width = Math.min(side, 720)
+    canvas.height = canvas.width
     const context = canvas.getContext("2d")
     if (!context) return
 
-    context.drawImage(video, 0, 0, canvas.width, canvas.height)
+    context.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side,
+      0, 0, canvas.width, canvas.height)
+    setError(null)
     setCaptured(canvas.toDataURL("image/jpeg", 0.85))
   }
 
@@ -83,11 +98,11 @@ export function ProfilePhotoPrompt({ onDone }: { onDone: () => void }) {
         {error && <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-red-800 text-sm mb-4">{error}</div>}
 
         <div className="relative bg-gray-900 rounded-lg overflow-hidden aspect-square mb-4">
-          {captured ? (
-            <img src={captured} alt="Captured profile" className="w-full h-full object-cover" />
-          ) : (
-            <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
-          )}
+          {/* The video stays mounted (hidden while reviewing) so Retake shows the live stream again
+              instead of a detached element with no srcObject. */}
+          <video ref={videoRef} autoPlay muted playsInline
+            className={"w-full h-full object-cover " + (captured ? "hidden" : "")} />
+          {captured && <img src={captured} alt="Captured profile" className="w-full h-full object-cover" />}
         </div>
 
         <div className="flex gap-3">

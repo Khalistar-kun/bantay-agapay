@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { SavedPassLink } from "@/components/visitor/SavedPassLink"
 import { ArrowRight, ClipboardList, MapPin, ShieldCheck, User, School } from "lucide-react"
 
 export default function Home() {
@@ -24,6 +25,7 @@ export default function Home() {
             <div className="space-y-4 p-7 sm:p-9">
               <Link href="/visit" className="flex items-center gap-4 rounded-xl bg-primary-800 p-5 text-white transition hover:bg-primary-900"><ClipboardList className="h-6 w-6 shrink-0" aria-hidden="true" /><span className="flex-1"><span className="block font-semibold">First time visiting?</span><span className="mt-1 block text-sm text-primary-100">Register as a new visitor</span></span><ArrowRight className="h-5 w-5" aria-hidden="true" /></Link>
               <Link href="/visit/returning" className="flex items-center gap-4 rounded-xl border border-primary-200 p-5 transition hover:bg-primary-50"><User className="h-6 w-6 shrink-0 text-primary-800" aria-hidden="true" /><span className="flex-1"><span className="block font-semibold">Welcome back</span><span className="mt-1 block text-sm text-gray-500">Quick entry for returning visitors</span></span><ArrowRight className="h-5 w-5 text-primary-800" aria-hidden="true" /></Link>
+              <SavedPassLink />
               <p className="pt-2 text-center text-xs leading-relaxed text-gray-500">Have your phone ready. Camera and location access are needed during registration.</p>
             </div>
           </section>

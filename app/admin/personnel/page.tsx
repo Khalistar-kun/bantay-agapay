@@ -143,17 +143,18 @@ export default function PersonnelManagement(){
        <div className="min-w-0">
         <strong className="block break-words text-sm">{p.full_name}</strong>
         <p className="text-xs text-gray-600">{p.phone_number} · {p.role}</p>
-        <p className="text-xs text-gray-500">{p.position||"No position set"} · {p.active?"Active":"Inactive"}</p>
+        <p className="text-xs text-gray-500">{p.position||"No position set"} · {p.status==="REJECTED"?"Rejected - cannot sign in":p.active?"Active":"Inactive"}</p>
        </div>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
        <input aria-label={"Position for "+p.full_name} defaultValue={p.position||""} maxLength={120}
         onBlur={e=>{if(e.target.value!==p.position)void changeProfile(p.id,{position:e.target.value})}}
         className="min-w-0 flex-1 rounded-lg border p-2 text-sm sm:w-36" placeholder="Position"/>
-       <button disabled={busy} onClick={()=>void changeProfile(p.id,{active:!p.active})}
+       {p.status==="REJECTED"&&<button disabled={busy} className={action+" bg-emerald-700 text-white"} onClick={()=>void changeProfile(p.id,{status:"APPROVED",active:true})}>Approve</button>}
+       {p.status!=="REJECTED"&&<button disabled={busy} onClick={()=>void changeProfile(p.id,{active:!p.active})}
         className={action+(p.active?" border border-red-200 text-red-800":" bg-emerald-700 text-white")}>
         {p.active?"Deactivate":"Reactivate"}
-       </button>
+       </button>}
       </div>
      </div>)}
      {!others.length&&<p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">No active staff records.</p>}

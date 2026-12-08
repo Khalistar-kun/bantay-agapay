@@ -4,6 +4,7 @@ import { schoolDb,requireStaff,denyCrossOrigin,qrTokenPattern,noStore,safeText,
 import { requiresGuardianCheck,UUID,VISITOR_TYPES,GUARDIAN_VISITOR_TYPES,validDate,FIELD_LABELS,BLOCKING_FIELDS,
   type GuardianMatchReport } from '@/lib/client-compliance'
 import { compareEnrolledFaces,faceComparisonConfigured } from '@/lib/biometrics/face-comparator'
+import { isPassExpired,PASS_EXTENSION_MS } from '@/lib/pass-expiry'
 
 export const dynamic='force-dynamic'
 const forbidden=()=>NextResponse.json({error:'Security login required'},{status:401})
@@ -53,7 +54,7 @@ function entryBlockers(pr:PreRegistration,hasPhoto:boolean):string[]{
   const out:string[]=[]
   // The guard's own look at the photo is the check; an older "needs review" flag does not block entry.
   if(pr.status!=='PRE_REGISTERED'&&pr.status!=='NEEDS_REVIEW')out.push('This registration is already '+pr.status.replace(/_/g,' ').toLowerCase()+'.')
-  if(new Date(pr.expires_at).getTime()<=Date.now())out.push('This QR pass has expired. The visitor must register again, or an administrator may clear and extend it.')
+  if(isPassExpired(pr.expires_at))out.push('This QR pass has expired. The visitor must register again, or an administrator may clear and extend it.')
   if(!hasPhoto)out.push('No registered photograph is available. Visual identity verification cannot be completed; do not treat this visitor as photo-verified.')
   if(pr.photo_review_status==='FAILED')out.push('A guard referred the photo for review because it did not match the person at the gate.')
   else if(pr.photo_review_status!=='PASSED')out.push('Compare the person at the gate with the registered photo, then record "Photo Checked".')
@@ -264,7 +265,7 @@ export async function POST(req:NextRequest){
       const note=safeText(body.note,3,500)
       if(!note)return NextResponse.json({error:'Record what you verified before clearing the flag'},{status:400})
       const resolution=await resolveRegistration(db,pr)
-      const expired=new Date(pr.expires_at).getTime()<=Date.now()
+      const expired=isPassExpired(pr.expires_at)
       const {data:saved,error:saveError}=await db.from('pre_registrations').update({
         status:'PRE_REGISTERED',
         // The guard must still compare the person in front of them at the gate.
@@ -272,7 +273,7 @@ export async function POST(req:NextRequest){
         biometric_status:guardianVisit&&faceComparisonConfigured()?'PENDING':'NOT_REQUIRED',
         guardian_details_status:resolution===null?'NOT_APPLICABLE':resolution.matched?'MATCH':'MISMATCH',
         guardian_id:resolution?.guardianId??null,student_id:resolution?.studentId??null,
-        ...(expired?{expires_at:new Date(Date.now()+24*3600_000).toISOString()}:{}),
+        ...(expired?{expires_at:new Date(Date.now()+PASS_EXTENSION_MS).toISOString()}:{}),
         reviewed_by:staff.profileId,reviewed_at:new Date().toISOString()
       }).eq('id',pr.id).eq('status','NEEDS_REVIEW').select('id').maybeSingle()
       if(saveError||!saved)return NextResponse.json({error:'The registration changed. Reload and try again.'},{status:409})

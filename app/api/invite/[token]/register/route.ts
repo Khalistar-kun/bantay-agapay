@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js"
 import { NextRequest, NextResponse } from "next/server"
 import bcrypt from "bcryptjs"
-import { normalizePhone } from "@/lib/utils/phone"
+import { escapeLike, normalizeStaffName, parseStaffPhone, staffPasswordProblem } from "@/lib/auth/staffInput"
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || "",
@@ -10,14 +10,33 @@ const supabase = createClient(
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
-  const { fullName, phoneNumber, password } = await request.json()
+  const origin = request.headers.get("origin")
+  if (origin && origin !== request.nextUrl.origin) {
+    return NextResponse.json({ error: "Cross-origin request denied" }, { status: 403 })
+  }
+  const body = await request.json().catch(() => null)
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 })
+  }
+  const { phoneNumber, password } = body
+  const fullName = normalizeStaffName(body.fullName)
 
   if (!fullName || !phoneNumber || !password) {
     return NextResponse.json({ error: "All fields are required" }, { status: 400 })
   }
 
-  if (password.length < 12) {
-    return NextResponse.json({ error: "Password must be at least 12 characters" }, { status: 400 })
+  if (fullName.length > 200) {
+    return NextResponse.json({ error: "Full name is too long" }, { status: 400 })
+  }
+
+  const passwordProblem = staffPasswordProblem(password)
+  if (passwordProblem) {
+    return NextResponse.json({ error: passwordProblem }, { status: 400 })
+  }
+
+  const normalized = parseStaffPhone(phoneNumber)
+  if (!normalized) {
+    return NextResponse.json({ error: "Enter a valid Philippine mobile number (09XXXXXXXXX)" }, { status: 400 })
   }
 
   const { data: invite, error: inviteError } = await supabase
@@ -38,7 +57,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: "This invite link has expired" }, { status: 410 })
   }
 
-  const normalized = normalizePhone(phoneNumber)
+  const { data: sameName } = await supabase.from("profiles").select("id").ilike("full_name", escapeLike(fullName)).limit(1)
+  if (sameName && sameName.length > 0) {
+    return NextResponse.json({ error: "A staff member with this name already exists. Add a middle initial or suffix to distinguish yourself." }, { status: 409 })
+  }
+
   const passwordHash = await bcrypt.hash(password, 10)
 
   const { data: newProfile, error: createError } = await supabase

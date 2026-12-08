@@ -5,10 +5,12 @@ import Link from "next/link"
 import { useParams } from "next/navigation"
 import QRCode from "qrcode"
 import {LocationSharing} from "@/components/visitor/LocationSharing"
+import {QR_OPTIONS} from "@/lib/qr-style"
+import {rememberPass} from "@/lib/saved-pass"
 
 type Pass={
   reference:string;name:string;type:string;purpose:string;status:string;submittedAt:string;
-  expiresAt:string;destination:string;building:string;checkedIn:boolean;notice:string
+  expiresAt:string;destination:string;building:string;checkedIn:boolean;notice:string;expired:boolean
 }
 const asPH=(value:string)=>new Date(value).toLocaleString("en-PH",{
   timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"short"
@@ -31,6 +33,7 @@ export default function VisitorPassPage(){
   const [checking,setChecking]=useState(false)
   const [lastChecked,setLastChecked]=useState<string|null>(null)
   const [offline,setOffline]=useState(false)
+  const [unreachable,setUnreachable]=useState(false)
   const busyRef=useRef(false)
 
   const refresh=useCallback(async()=>{
@@ -39,11 +42,14 @@ export default function VisitorPassPage(){
     try{
       const response=await fetch("/api/pre-register?token="+encodeURIComponent(token),{cache:"no-store"})
       const body=await response.json()
+      if(response.status===404){setUnreachable(false);throw Error("This pass was not found. Check the link or ask school security.")}
       if(!response.ok||!body.pass)throw Error(body.error||"Unable to read the current pass status")
-      setPass(body.pass as Pass)
+      setPass(body.pass as Pass);setUnreachable(false)
+      rememberPass({token,reference:(body.pass as Pass).reference})
       setLastChecked(new Date().toISOString())
       setError("")
     }catch(e){
+      if(!(e instanceof Error&&/not found/.test(e.message)))setUnreachable(true)
       setError(e instanceof Error?e.message:"Pass status unavailable. Save the QR and ask school security.")
     }finally{
       setLoading(false);setChecking(false);busyRef.current=false
@@ -53,7 +59,7 @@ export default function VisitorPassPage(){
   useEffect(()=>{
     if(!validToken){setError("This QR token is invalid.");setLoading(false);return}
     let mounted=true
-    QRCode.toDataURL(token,{width:320,margin:2,errorCorrectionLevel:"M"})
+    QRCode.toDataURL(token,QR_OPTIONS)
       .then(data=>{if(mounted)setQr(data)})
       .catch(()=>{if(mounted)setError("The QR image could not be generated. Ask school security for assistance.")})
     setOffline(!navigator.onLine)
@@ -75,10 +81,14 @@ export default function VisitorPassPage(){
   const admitted=pass?.status==="ADMITTED"
   const needsReview=pass?.status==="NEEDS_REVIEW"
   const exited=pass?.status==="EXITED"
-  const expired=Boolean(pass&&(pass.status==="PRE_REGISTERED"||needsReview)&&Date.now()>new Date(pass.expiresAt).getTime())
+  // Expiry is decided by the server (lib/pass-expiry.ts); the device clock is never used.
+  const expired=Boolean(pass&&(pass.status==="PRE_REGISTERED"||needsReview)&&pass.expired)
   const pending=pass?.status==="PRE_REGISTERED"||needsReview
   const closed=pass?.status==="DENIED"||pass?.status==="EXPIRED"||exited||expired
+  // The QR is derived from the token in the URL, so it stays available even when the status
+  // lookup fails (offline, server hiccup). It is withheld only once the server says the pass is closed.
   const canPresent=Boolean(qr&&pass&&!closed)
+  const showFallbackQr=Boolean(qr&&!pass&&!loading&&unreachable)
   const step=exited?3:admitted?2:pass?1:0
   const stateText=expired?"EXPIRED":needsReview?"NEEDS SCHOOL REVIEW":
     admitted?"CHECKED IN":exited?"CHECKED OUT":
@@ -177,6 +187,14 @@ export default function VisitorPassPage(){
           </p>}
         </div>
       </>}
+      {showFallbackQr&&<section className="rounded-2xl border border-rose-100 bg-white p-5 text-center shadow-lg">
+        <p className="mb-3 text-sm text-gray-700">Your pass status could not be confirmed, but this QR is built from your pass link and can still be shown to the guard.</p>
+        <img src={qr} alt="School visit QR" width={320} height={320} className="mx-auto aspect-square h-auto w-full max-w-[300px] object-contain"/>
+        <a download="Bantay-Agapay-QR.png" href={qr}
+          className="mt-4 block w-full rounded-xl bg-[#82172a] px-5 py-3.5 text-center font-semibold text-white">
+          Save QR Image for Offline Use
+        </a>
+      </section>}
       <div className="flex flex-col gap-2 sm:flex-row">
         <Link href="/pre-register" className="flex-1 rounded-xl border border-[#ddc8d0] bg-white px-5 py-3.5 text-center text-sm font-semibold">
           New Registration

@@ -49,6 +49,10 @@ export default function InviteRegistrationPage() {
       setSubmitError("Passwords do not match")
       return
     }
+    if (password.length < 12) {
+      setSubmitError("Password must be at least 12 characters")
+      return
+    }
 
     setSubmitting(true)
 
@@ -146,7 +150,8 @@ export default function InviteRegistrationPage() {
                 type="tel"
                 value={phoneNumber}
                 onChange={(e) => setPhoneNumber(e.target.value)}
-                placeholder="09XX-XXX-XXXX"
+                placeholder="09XXXXXXXXX"
+                autoComplete="tel"
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
                 required
               />
@@ -158,7 +163,7 @@ export default function InviteRegistrationPage() {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 6 characters"
+                placeholder="At least 12 characters"
                 minLength={12}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
                 required

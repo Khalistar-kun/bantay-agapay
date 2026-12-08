@@ -16,6 +16,8 @@ function moduleAt(file,stubs={}){
  vm.runInNewContext(js,{module:mod,exports:mod.exports,require:id=>stubs[id]||(id==='@/lib/biometrics/face-comparator'
   ?{compareEnrolledFaces:async()=>({status:'ERROR',confidence:null,modelVersion:null}),faceComparisonConfigured:()=>false}
   :id==='@/lib/server/rate-limit'?{consumeRateLimit:async()=>true}
+  :id==='@/lib/pass-expiry'?moduleAt('lib/pass-expiry.ts')
+  :id==='@/lib/server/returning-visitor'?{loadGrantedPhoto:async()=>null}
   :id==='@/lib/server/sms-gateway'?{smsGatewayConfigured:()=>true}
   :id==='@/lib/server/location-session'?{locationSessionCookie:()=>({name:'test',value:'signed',options:{}})}:require(id)),
    process:{env},Number,JSON,Date,Buffer,URL,console,Math,Intl},
@@ -138,8 +140,8 @@ test('security gate returns unauthorized before reading private registration dat
  assert.equal((await route.GET(req(null))).status,401)
  assert.equal((await route.POST(req({token:'a'.repeat(32),action:'approve'}))).status,401)
 })
-test('security gate blocks guardian mismatch without invoking admission transaction',async()=>{
- let rpcCalls=0,incidents=0
+test('security gate does not block on a guardian registry mismatch; the guard photo check admits',async()=>{
+ let rpcCalls=0
  const prereg={id:'00000000-0000-4000-8000-000000000002',
    full_name:'Fictional Guardian',contact_number:'09170000000',visitor_type:'Parent',
    purpose:'Child Emergency',guardian_birth_date:'1980-01-01',guardian_address:'Address',
@@ -150,9 +152,8 @@ test('security gate blocks guardian mismatch without invoking admission transact
   from(table){
    if(table==='pre_registrations')return {select(){return this},eq(){return this},
       maybeSingle:async()=>({data:prereg,error:null})}
-   if(table==='authorized_guardians')return {select(){return this},eq(){return this},maybeSingle:async()=>({data:null,error:null})}
-   return {insert:async()=>{incidents++;return{error:null}}}
-  },rpc(){rpcCalls++;throw Error('Admission must not run')},
+   return {insert:async()=>({error:null})}
+  },rpc(name){rpcCalls++;return Promise.resolve({data:[{visit_id:'v1',visitor_name:'Fictional Guardian'}],error:null})},
   storage:{from:()=>({createSignedUrl:async()=>({data:{signedUrl:'https://signed.test/p'},error:null})})}
  }
  const route=moduleAt('app/api/security/gate/route.ts',{
@@ -169,19 +170,14 @@ test('security gate blocks guardian mismatch without invoking admission transact
   '@/lib/client-compliance':compliance
  })
  const result=await route.POST(req({token:'a'.repeat(32),action:'approve'}))
- assert.equal(result.status,403)
- assert.equal(rpcCalls,0)
- assert.equal(incidents,1)
- // Staff are told exactly why approval is blocked (beta #2), including the differing field.
- assert.ok(result.body.blockers.some(b=>/Student name/.test(b)),JSON.stringify(result.body))
+ assert.equal(result.status,200,JSON.stringify(result.body))
+ assert.equal(rpcCalls,1)
 })
-test('photo review for a guardian requires explicit reference-image review',async()=>{
+test('a missing registered photograph can never be marked as checked',async()=>{
  const prereg={id:'00000000-0000-4000-8000-000000000002',visitor_type:'Parent',
  purpose:'Child Emergency',status:'PRE_REGISTERED',visitor_photo_path:'p.jpg'}
- let signedUrlAvailable=true
  const db={from:()=>({select(){return this},eq(){return this},maybeSingle:async()=>({data:prereg,error:null})}),
-  storage:{from:()=>({createSignedUrl:async()=>signedUrlAvailable
-    ?{data:{signedUrl:'https://signed.test/p'},error:null}:{data:null,error:new Error('Object not found')}})}}
+  storage:{from:()=>({createSignedUrl:async()=>({data:null,error:new Error('Object not found')})})}}
  const gate=moduleAt('app/api/security/gate/route.ts',{
   'next/server':next,
   '@/lib/server/client-compliance-db':{
@@ -192,12 +188,9 @@ test('photo review for a guardian requires explicit reference-image review',asyn
   },
   '@/lib/client-compliance':compliance
  })
- const result=await gate.POST(req({token:'a'.repeat(32),action:'review-photo',decision:'PASSED',referenceReviewed:false}))
- assert.equal(result.status,422)
- assert.match(result.body.error,/enrolled guardian reference/)
- // Beta #10: a missing registered photo can never be marked as checked.
- signedUrlAvailable=false
- const noPhoto=await gate.POST(req({token:'a'.repeat(32),action:'review-photo',decision:'PASSED',referenceReviewed:true}))
+ // Beta #10. (The enrolled-reference-image review requirement was removed with the registry: the
+ // guard compares the person at the gate with the registered photo only.)
+ const noPhoto=await gate.POST(req({token:'a'.repeat(32),action:'review-photo',decision:'PASSED'}))
  assert.equal(noPhoto.status,422)
  assert.match(noPhoto.body.error,/No registered photograph/)
 })
@@ -246,16 +239,19 @@ test('faculty directory hides unpublished staff offices and uses restricted staf
  assert.match(admin,/requireStaff\('ADMIN'\)/)
  assert.match(form,/Search teacher name/)
 })
-test('guardian approval needs a provider face match when configured, otherwise side-by-side reference review',()=>{
+test('gate approval is look-and-approve: no registry/biometric/reference-review gate in code, UI or database',()=>{
  const code=source('app/api/security/gate/route.ts')
- assert.match(code,/faceComparisonConfigured\(\)&&pr\.biometric_status!=='MATCH'/)
- assert.match(code,/compareEnrolledFaces/)
- assert.match(code,/body\.referenceReviewed!==true&&decision==='PASSED'/)
- const sql=source('supabase/migrations/15_beta_feedback_guardian_admission.sql')
- assert.match(sql,/biometric_status NOT IN \('MATCH', 'NOT_REQUIRED'\)/)
+ assert.doesNotMatch(code,/faceComparisonConfigured\(\)&&pr\.biometric_status!=='MATCH'/)
+ assert.doesNotMatch(code,/referenceReviewed/)
+ assert.match(code,/\.rpc\('admit_pre_registration'/)
+ const sql=source('supabase/migrations/16_gate_face_to_face_admission.sql')
+ assert.doesNotMatch(sql,/guardian_details_status <> 'MATCH'/)
+ assert.doesNotMatch(sql,/pr\.biometric_status <> /)
+ assert.match(sql,/photo_review_status <> 'PASSED'/)
  const ui=source('app/security/gate/page.tsx')
- assert.match(ui,/Run Approved Face Comparison/)
- assert.match(ui,/biometricStatus==="MATCH"/)
+ assert.match(ui,/Approve Entry/)
+ assert.match(ui,/Deny entry/)
+ assert.doesNotMatch(ui,/Run Approved Face Comparison/)
 })
 
 

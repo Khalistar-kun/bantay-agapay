@@ -59,7 +59,9 @@ function setup({guardian=true,match=true,biometric='MATCH',provider=true}={}){
    const matching=rows.filter(r=>filters.every(f=>f(r)))
    if(mutation==='select')return {data:opts.head?null:matching,error:null,count:matching.length}
    if(mutation==='insert'){
-    const adds=(Array.isArray(payload)?payload:[payload]).map(r=>({...r,id:r.id||crypto.randomUUID()}))
+    // Simulates the database column default for pre_registrations.expires_at (now() + 48 hours, migration 18).
+    const defaults=table==='pre_registrations'?{expires_at:new Date(Date.now()+48*3600_000).toISOString()}:{}
+    const adds=(Array.isArray(payload)?payload:[payload]).map(r=>({...defaults,...r,id:r.id||crypto.randomUUID()}))
     rows.push(...adds);return{data:adds,error:null}
    }
    if(mutation==='update'){matching.forEach(r=>Object.assign(r,payload));return{data:matching,error:null}}
@@ -88,9 +90,8 @@ function setup({guardian=true,match=true,biometric='MATCH',provider=true}={}){
    }
    if(method==='admit_pre_registration'){
     const p=tables.pre_registrations.find(x=>x.id===args.p_id)
-    if(!p||p.status!=='PRE_REGISTERED'||p.photo_review_status!=='PASSED'||
-      (compliance.requiresGuardianCheck(p.visitor_type,p.purpose)&&
-        (!['MATCH','NOT_REQUIRED'].includes(p.biometric_status)||p.guardian_details_status!=='MATCH')))
+    // Mirrors migration 16: open pass + guard's photo review PASSED; no registry or biometric condition.
+    if(!p||p.status!=='PRE_REGISTERED'||p.photo_review_status!=='PASSED'||new Date(p.expires_at)<=new Date())
       return{data:null,error:new Error('Admission refused')}
     const visitId=crypto.randomUUID()
     p.status='ADMITTED';p.visit_id=visitId
@@ -133,6 +134,8 @@ function setup({guardian=true,match=true,biometric='MATCH',provider=true}={}){
   '@/lib/client-compliance':compliance,
   '@/lib/server/rate-limit':{consumeRateLimit:async()=>true},
   '@/lib/server/sms-gateway':{smsGatewayConfigured:()=>true},
+  '@/lib/pass-expiry':transpile('lib/pass-expiry.ts',{}),
+  '@/lib/server/returning-visitor':{loadGrantedPhoto:async()=>null},
   '@/lib/server/location-session':{locationSessionCookie:()=>({name:'test',value:'signed',options:{}})},
   '@/lib/biometrics/face-comparator':{compareEnrolledFaces:async()=>cfg.provider,faceComparisonConfigured:()=>cfg.providerConfigured}
  }
@@ -186,7 +189,7 @@ test('guest can pre-register at home, save QR, then get checked in and out once'
  assert.equal(x.tables.visits.length,1)
  assert.equal(x.tables.security_incidents.length,1)
 });
-test('guardian requires biometric comparison, manual review and authorized detail match',async()=>{
+test('guardian visit: approval needs only the guard photo check (provider comparison is optional)',async()=>{
  const x=setup({guardian:true})
  const registered=await x.register(x.defaultForm)
  assert.equal(registered.status,201)
@@ -198,28 +201,27 @@ test('guardian requires biometric comparison, manual review and authorized detai
  assert.equal(compare.status,200)
  assert.equal(compare.body.status,'MATCH')
  assert.equal((await x.gate.POST(x.request({
-  token:p.public_token,action:'review-photo',decision:'PASSED',referenceReviewed:false
- }))).status,422)
- assert.equal((await x.gate.POST(x.request({
-  token:p.public_token,action:'review-photo',decision:'PASSED',referenceReviewed:true
+  token:p.public_token,action:'review-photo',decision:'PASSED'
  }))).status,200)
  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,200)
  assert.equal(x.tables.visits.length,1)
  assert.equal(x.tables.visits[0].status,'INSIDE')
  assert.equal(JSON.stringify(x.cfg.calls),JSON.stringify(['admit_pre_registration']))
 });
-test('guardian data mismatch cannot be approved, even with a saved QR',async()=>{
+test('guardian not in any registry is NOT blocked by it: only the guard photo check is required',async()=>{
  const x=setup({guardian:true,match:false})
  const registered=await x.register(x.defaultForm)
  assert.equal(registered.status,201)
  const p=registered.record
- assert.equal(p.status,'NEEDS_REVIEW')
- assert.equal(p.guardian_details_status,'MISMATCH')
  assert.equal(x.tables.visits.length,0)
- const blocked=await x.gate.POST(x.request({token:p.public_token,action:'approve'}))
- assert.equal(blocked.status,403)
- assert.ok(blocked.body.blockers.some(b=>/administrator must correct/.test(b)))
- assert.equal(x.tables.visits.length,0)
+ // Not yet photo-checked: held, but the reason is the photo check, never the registry.
+ const held=await x.gate.POST(x.request({token:p.public_token,action:'approve'}))
+ assert.equal(held.status,403)
+ assert.ok(held.body.blockers.some(b=>/Compare the person at the gate/.test(b)),JSON.stringify(held.body))
+ assert.ok(!held.body.blockers.some(b=>/administrator must correct|registry/i.test(b)))
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED'}))).status,200)
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,200)
+ assert.equal(x.tables.visits.length,1)
 });
 test('provider biometrics NO_MATCH blocks admission and creates review case',async()=>{
  const x=setup({guardian:true,biometric:'NO_MATCH'})
@@ -244,42 +246,36 @@ test('beta #7: with no face-comparison provider, a correct guardian registers an
   assert.equal(p.biometric_status,'NOT_REQUIRED','no impossible automated match is demanded')
   const compare=await x.gate.POST(x.request({token:p.public_token,action:'compare-face'}))
   assert.equal(compare.status,400,'comparison is not offered without a provider')
-  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED',referenceReviewed:false}))).status,422)
-  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED',referenceReviewed:true}))).status,200)
+  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED'}))).status,200)
   const approved=await x.gate.POST(x.request({token:p.public_token,action:'approve'}))
   assert.equal(approved.status,200,JSON.stringify(approved.body))
  }
  assert.equal(x.tables.visits.length,2)
 });
-test('beta #2: admin corrects a Needs Review registration, it re-verifies, and the gate can then approve it',async()=>{
+test('beta #2: flagged registration opens by id; only an admin can correct details; the guard photo check then allows entry',async()=>{
+ // Registry matching no longer flags registrations; a guard photo referral is what creates a flagged record.
  const x=setup({guardian:true,match:false,provider:false})
  const p=(await x.register(x.defaultForm)).record
+ assert.equal(p.status,'PRE_REGISTERED','a guardian not in the registry is not flagged')
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'FAILED'}))).status,200)
  assert.equal(p.status,'NEEDS_REVIEW')
  const lookup=await x.gate.GET(x.request(null,{id:p.id}))
  assert.equal(lookup.status,200,'queue items open by record id')
  assert.ok(lookup.body.registration.blockers.length>0)
- assert.equal(JSON.stringify(lookup.body.registration.mismatchedFields),'["Student name"]')
  assert.equal(lookup.body.registration.photoUrl,'/api/staff/visitor-photo?pr='+p.id)
  // Guards cannot rewrite registration details.
- const guard=await x.gate.POST(x.request({token:p.public_token,action:'correct-details',note:'typo',fields:{studentName:'Registered Child'}}))
+ const guard=await x.gate.POST(x.request({token:p.public_token,action:'correct-details',note:'typo',fields:{fullName:'Corrected Visitor'}}))
  assert.equal(guard.status,403)
  x.cfg.role='ADMIN'
- assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'correct-details',fields:{studentName:'Registered Child'}}))).status,400,'note required')
- const wrong=await x.gate.POST(x.request({token:p.public_token,action:'correct-details',note:'Checked with parent',fields:{studentName:'Still Wrong'}}))
- assert.equal(wrong.status,200)
- assert.equal(wrong.body.guardianMatched,false)
- assert.equal(p.status,'NEEDS_REVIEW','a correction that still mismatches keeps the flag')
- const fixed=await x.gate.POST(x.request({token:p.public_token,action:'correct-details',note:'Checked with parent',fields:{studentName:'Registered Child'}}))
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'correct-details',fields:{fullName:'Corrected Visitor'}}))).status,400,'note required')
+ const fixed=await x.gate.POST(x.request({token:p.public_token,action:'correct-details',note:'Checked with parent',fields:{fullName:'Corrected Visitor'}}))
  assert.equal(fixed.status,200)
- assert.equal(fixed.body.flagCleared,true)
- assert.equal(p.status,'PRE_REGISTERED')
- assert.equal(p.guardian_details_status,'MATCH')
- assert.ok(x.tables.audit_logs.some(a=>a.action==='REGISTRATION_CORRECTED'&&a.metadata.fields.includes('student_full_name')))
+ assert.equal(p.full_name,'Corrected Visitor')
+ assert.ok(x.tables.audit_logs.some(a=>a.action==='REGISTRATION_CORRECTED'&&a.metadata.fields.includes('full_name')))
  x.cfg.role='SECURITY'
- assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED',referenceReviewed:true}))).status,200)
- const approved=await x.gate.POST(x.request({token:p.public_token,action:'approve'}))
- assert.equal(approved.status,200,JSON.stringify(approved.body))
- assert.equal(x.tables.visits.length,1)
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,403,'still held while the photo referral stands')
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED'}))).status,200)
+ assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,200,'a flagged record is approvable once the guard confirms the person')
 });
 test('beta #2: admin can clear a photo-referral flag with a note; the guard must re-check the photo before entry',async()=>{
  const x=setup({guardian:false})
@@ -304,7 +300,7 @@ test('beta #10: missing stored photograph is reported, blocks photo check and en
  const lookup=await x.gate.GET(x.request(null,{token:p.public_token}))
  assert.equal(lookup.body.registration.photoAvailable,false)
  assert.equal(lookup.body.registration.photoUrl,null)
- assert.ok(lookup.body.registration.blockers.some(b=>/Visual identity verification cannot be completed/.test(b)))
+ assert.ok(lookup.body.registration.blockers.some(b=>/No registered photograph is available/.test(b)))
  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'review-photo',decision:'PASSED'}))).status,422)
  assert.equal((await x.gate.POST(x.request({token:p.public_token,action:'approve'}))).status,403)
  assert.equal(x.tables.visits.length,0)

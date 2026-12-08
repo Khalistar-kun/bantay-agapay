@@ -159,9 +159,8 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
     const context = canvas.getContext("2d")
     if (!context) { setMessage("Camera capture is unavailable."); return }
     const side = Math.min(video.videoWidth, video.videoHeight)
-    // Mirror so the saved photo matches the mirrored selfie preview the visitor just saw.
-    context.translate(canvas.width, 0)
-    context.scale(-1, 1)
+    // Save the true (non-mirrored) image, like a phone camera / uploaded selfie: the guard compares a real
+    // face, and mirrored text/features would mislead. Only the live preview is CSS-mirrored.
     context.drawImage(video, (video.videoWidth-side)/2, (video.videoHeight-side)/2,
       side, side, 0, 0, canvas.width, canvas.height)
     countdownRef.current?.dispose()
@@ -242,7 +241,7 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
       {/* Frame height is capped so the frame AND the instruction under it fit on a phone screen. */}
       <div className="relative overflow-hidden rounded-[24px] border-2 border-primary-700 bg-gray-950 aspect-square mx-auto shadow-xl"
         style={{ width: "min(100%, 440px, 52vh)" }}>
-        {/* Front-camera preview is mirrored like a selfie; the captured JPEG is mirrored too so the saved photo matches the preview. */}
+        {/* Live preview is mirrored like a selfie; the captured JPEG (shown after capture and saved) is the true orientation. */}
         <video ref={videoRef} muted autoPlay playsInline style={{ transform: "scaleX(-1)" }}
           className={"h-full w-full object-cover " + (capturedPhoto ? "hidden" : "")} />
         {capturedPhoto ? <img src={capturedPhoto} alt="Visitor photo preview" className="absolute inset-0 w-full h-full object-cover" /> :
@@ -271,7 +270,7 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
       {capturedPhoto ? (
         <div className="space-y-3">
           <p className="text-sm text-gray-700">{manualReview ? "Manual photo review required" : "Motion prompts completed; manual identity review still required"}</p>
-          <p className="text-xs text-gray-500">The saved photo matches the camera preview.</p>
+          <p className="text-xs text-gray-500">This exact photo is what security will see. Retake it if it is unclear.</p>
           <div className="flex gap-3">
             <button type="button" onClick={retake} className="flex-1 rounded-lg bg-gray-200 text-gray-800 py-3 font-semibold">Retake</button>
             <button type="button" onClick={() => callbacksRef.current.onSuccess(capturedPhoto)}

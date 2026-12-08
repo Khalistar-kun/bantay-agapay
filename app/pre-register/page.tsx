@@ -35,11 +35,23 @@ export default function PreRegisterPage(){
   const [consent,setConsent]=useState(false)
   const [faceKey,setFaceKey]=useState(0)
   const [token,setToken]=useState("")
+  // Optional returning-visitor prefill (SMS-verified). Nothing is shown before the code is verified.
+  const [lookupAvailable,setLookupAvailable]=useState(false)
+  const [lookupSent,setLookupSent]=useState(false)
+  const [lookupCode,setLookupCode]=useState("")
+  const [lookupBusy,setLookupBusy]=useState(false)
+  const [lookupNote,setLookupNote]=useState("")
+  const [grant,setGrant]=useState("")
+  const [savedPhotoUrl,setSavedPhotoUrl]=useState("")
+  const [retakePhoto,setRetakePhoto]=useState(false)
   const childVisit=requiresGuardianCheck(form.visitorType,form.purpose)
   const age=useMemo(()=>ageOn(form.birthDate),[form.birthDate])
   const choices=destinations.filter(d=>((d.name+" "+(d.building||"")).toLowerCase()).includes(filter.toLowerCase()))
   useEffect(()=>{
-    setReturning(new URLSearchParams(window.location.search).get("returning")==="1")
+    const isReturning=new URLSearchParams(window.location.search).get("returning")==="1"
+    setReturning(isReturning)
+    if(isReturning)fetch("/api/returning/lookup",{cache:"no-store"}).then(r=>r.json())
+      .then(j=>setLookupAvailable(j.available===true)).catch(()=>setLookupAvailable(false))
     fetch("/api/faculty-directory",{cache:"no-store"}).then(async response=>{
       const j=await response.json()
       if(!response.ok)throw Error(j.error||"Faculty directory unavailable")
@@ -54,7 +66,30 @@ export default function PreRegisterPage(){
   // Student-related purposes are only valid for a Parent or Guardian. Offer only those
   // choices instead of letting the server reject the submission after face capture.
   const typeChoices:readonly string[]=childVisit?GUARDIAN_VISITOR_TYPES:VISITOR_TYPES
+  async function lookup(action:"request"|"verify"){
+    if(lookupBusy)return
+    if(!/^09\d{9}$/.test(form.contactNumber)){setError("Enter your 11-digit mobile number first.");return}
+    setLookupBusy(true);setError("");setLookupNote("")
+    try{
+      const r=await fetch("/api/returning/lookup",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action,contactNumber:form.contactNumber,code:lookupCode})})
+      const j=await r.json()
+      if(!r.ok)throw Error(j.error||"Lookup failed")
+      if(action==="request"){setLookupSent(true);setLookupNote(j.message||"");return}
+      const p=j.profile
+      if(p)setForm(f=>({...f,fullName:p.fullName||f.fullName,
+        visitorType:(VISITOR_TYPES as readonly string[]).includes(p.visitorType)?p.visitorType:f.visitorType,
+        birthDate:p.birthDate||f.birthDate,address:p.address||f.address,studentName:p.studentName||f.studentName,
+        studentGrade:p.studentGrade||f.studentGrade,studentSection:p.studentSection||f.studentSection}))
+      setGrant(j.grant||"");setSavedPhotoUrl(j.photoUrl||j.photoPreviewUrl||"");setRetakePhoto(false)
+      setLookupNote(p?"Your saved details were filled in. Please check them, then choose today's purpose and destination.":
+        "Number verified, but no unique saved details were found. Please enter your details.")
+      setLookupSent(false);setLookupCode("")
+    }catch(e){setError(e instanceof Error?e.message:"Lookup failed")}
+    finally{setLookupBusy(false)}
+  }
   function update<K extends keyof FormData>(key:K,value:FormData[K]){
+    if(key==="contactNumber"&&grant){setGrant("");setSavedPhotoUrl("")}
     setForm(f=>{
       const nextForm={...f,[key]:value}
       if(key==="purpose"&&requiresGuardianCheck(nextForm.visitorType,String(value))&&
@@ -79,13 +114,13 @@ export default function PreRegisterPage(){
     setStep(1)
     setError("")
   }
-  async function submit(photo:string){
+  async function submit(photo:string|null){
     if(loading)return
     setLoading(true);setError("")
     try{
       const result=await fetch("/api/pre-register",{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({...form,facePhoto:photo,privacyConsent:consent})
+        body:JSON.stringify({...form,...(photo?{facePhoto:photo}:{reusePhotoGrant:grant}),privacyConsent:consent})
       })
       const data=await result.json()
       if(!result.ok){
@@ -96,6 +131,8 @@ export default function PreRegisterPage(){
       router.push("/pass/"+encodeURIComponent(data.token))
     }catch(e){
       setError(e instanceof Error?e.message:"Could not submit")
+      // A saved photo that could not be reused (e.g. the 15-minute grant lapsed): fall back to a new capture.
+      if(!photo)setRetakePhoto(true)
       setFaceKey(i=>i+1)
     }finally{setLoading(false)}
   }
@@ -123,6 +160,16 @@ export default function PreRegisterPage(){
         {step===0&&<form onSubmit={next} className="space-y-5">
           <div><h2 className="text-xl font-bold">Step 1 · Your Personal Information</h2>
             <p className="mt-1 text-sm text-gray-600">Required fields help school security process your visit without unnecessary delays.</p></div>
+          {returning&&lookupAvailable&&<div className="min-w-0 space-y-2 rounded-xl border border-[#ddc3ca] bg-[#fff8f9] p-4">
+            <p className="text-sm font-bold text-[#82172a]">Been here before? Reuse your saved details</p>
+            <p className="text-xs text-[#714358]">Enter your mobile number below, then verify it with an SMS code. Saved details are shown only after verification. You still choose today's purpose and destination and receive a new QR pass.</p>
+            {!grant&&<div className="flex flex-col gap-2 sm:flex-row">
+              {!lookupSent?<button type="button" disabled={lookupBusy} onClick={()=>void lookup("request")} className={button}>Send me a code</button>:<>
+                <input inputMode="numeric" maxLength={6} aria-label="Six-digit code" className={input} value={lookupCode} onChange={e=>setLookupCode(e.target.value.replace(/\D/g,""))} placeholder="6-digit code"/>
+                <button type="button" disabled={lookupBusy||lookupCode.length!==6} onClick={()=>void lookup("verify")} className={button}>Verify</button></>}
+            </div>}
+            {lookupNote&&<p role="status" className="text-xs text-[#541322]">{lookupNote}</p>}
+          </div>}
           <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
             <label className="min-w-0 text-sm font-semibold">Full Legal Name *
               <input required autoComplete="name" maxLength={200} className={input+" mt-1"} value={form.fullName} onChange={e=>update("fullName",e.target.value)} placeholder="First Middle Last" />
@@ -196,8 +243,17 @@ export default function PreRegisterPage(){
         {step===1&&<div className="space-y-4">
           <h2 className="text-xl font-bold">Step 2 · Face Verification</h2>
           <p className="text-sm text-gray-600">Keep one face inside the square guide. The scanner will automatically capture your photo after its three-second countdown. School security still verifies identity before entry.</p>
+          {!loading&&grant&&savedPhotoUrl&&!retakePhoto&&<div className="space-y-3 rounded-xl border border-[#ddc3ca] bg-[#fff8f9] p-4 text-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={savedPhotoUrl} alt="Your saved photo" className="mx-auto h-48 w-48 rounded-xl object-cover"/>
+            <p className="text-xs text-[#714358]">This is the photo from your earlier visit. Use it only if it still looks like you.</p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:justify-center">
+              <button type="button" className={button} onClick={()=>void submit(null)}>Use this photo</button>
+              <button type="button" className="w-full rounded-xl border px-4 py-3 text-sm font-semibold sm:w-auto" onClick={()=>setRetakePhoto(true)}>Take a new photo</button>
+            </div>
+          </div>}
           {loading?<div className="rounded-xl bg-[#f7eff2] p-8 text-center font-semibold text-[#82172a]" role="status">Securely storing your registration and QR pass…</div>:
-            <FaceDetection key={faceKey} onSuccess={photo=>void submit(photo)} onError={setError}/>}
+            (!(grant&&savedPhotoUrl)||retakePhoto)&&<FaceDetection key={faceKey} onSuccess={photo=>void submit(photo)} onError={setError}/>}
           <button type="button" onClick={()=>{setError("");setStep(0)}} className="w-full rounded-xl border px-4 py-3 text-sm font-semibold sm:w-auto">← Edit Information</button>
         </div>}
         {step>=2&&<div className="space-y-3 text-center">

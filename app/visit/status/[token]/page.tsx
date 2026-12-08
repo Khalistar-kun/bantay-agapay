@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useParams, useSearchParams } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
 import QRCode from "qrcode"
+import { QR_OPTIONS } from "@/lib/qr-style"
 
 interface VisitStatus {
   status: "PENDING" | "INSIDE" | "EXITED" | "DENIED"
@@ -78,7 +79,7 @@ export default function VisitStatusPage() {
 
   useEffect(() => {
     if (visitStatus?.status === "INSIDE" && qrCanvasRef.current) {
-      QRCode.toCanvas(qrCanvasRef.current, token, { width: 200, margin: 2 }, (err) => {
+      QRCode.toCanvas(qrCanvasRef.current, token, { ...QR_OPTIONS, scale: 6 }, (err) => {
         if (err) console.error("QR render error:", err)
       })
     }
