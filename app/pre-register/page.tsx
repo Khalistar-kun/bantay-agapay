@@ -291,7 +291,7 @@ export default function PreRegisterPage(){
           </fieldset>}
           <label className="flex items-start gap-3 rounded-xl bg-[#f7eff2] p-4 text-sm">
             <input type="checkbox" className="mt-1 size-4 shrink-0 accent-[#82172a]" checked={consent} onChange={e=>setConsent(e.target.checked)} required/>
-            <span>I acknowledge that the school will securely process my registration details and photograph for campus access control, identity review and visit records. Entry is subject to security approval.</span>
+            <span>I acknowledge that the school will securely process my registration details and photograph for campus access control, identity review and visit records. Entry is subject to security approval. I also understand that sharing my phone location with school security is required while I am inside the campus; it stops and is cleared when I check out.</span>
           </label>
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <button className={button} type="submit">Continue to Face Verification →</button>

@@ -137,7 +137,7 @@ export default function CurrentlyInsidePage() {
 
   const statusLabel=(state:InsideVisitor["location_status"])=>({
     SHARING_ACTIVE:"Sharing live",DELAYED:"Delayed location",LAST_KNOWN:"Not updating — last known position",STALE:"Location too old to show (over 30 min)",
-    NOT_SHARED:"Visitor not sharing",LOW_ACCURACY:"GPS accuracy too low",WAITING_FOR_GPS:"Waiting for first GPS fix"
+    NOT_SHARED:"Location OFF — visitor must share",LOW_ACCURACY:"GPS accuracy too low",WAITING_FOR_GPS:"Waiting for first GPS fix"
   })[state]
   const canViewPosition=(v:InsideVisitor)=>(
     (v.location_status==="SHARING_ACTIVE"||v.location_status==="DELAYED"||v.location_status==="LAST_KNOWN")&&
@@ -266,7 +266,7 @@ export default function CurrentlyInsidePage() {
                     <div className="mt-2 space-y-1">
                       <p className={"text-xs font-bold "+(v.location_status==="SHARING_ACTIVE"?
                         "text-emerald-700":v.location_status==="DELAYED"?
-                        "text-amber-700":v.location_status==="LAST_KNOWN"?"text-orange-700":"text-gray-600")}>
+                        "text-amber-700":v.location_status==="LAST_KNOWN"?"text-orange-700":v.location_status==="NOT_SHARED"?"text-red-700":"text-gray-600")}>
                         📍 {statusLabel(v.location_status)}
                       </p>
                       {v.location_updated_at&&v.location_age_seconds!==null&&

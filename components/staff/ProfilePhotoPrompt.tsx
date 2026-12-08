@@ -54,6 +54,9 @@ export function ProfilePhotoPrompt({ onDone }: { onDone: () => void }) {
     const context = canvas.getContext("2d")
     if (!context) return
 
+    // Same orientation as the (selfie-mirrored) live preview, so the review and saved photo match what was shown.
+    context.translate(canvas.width, 0)
+    context.scale(-1, 1)
     context.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side,
       0, 0, canvas.width, canvas.height)
     setError(null)

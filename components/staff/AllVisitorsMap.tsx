@@ -189,7 +189,7 @@ export function AllVisitorsMap({ rosterHref = "/security/inside" }: { rosterHref
         <summary className="cursor-pointer font-semibold">Not on the map ({notShown.length})</summary>
         <ul className="mt-2 space-y-1">{notShown.map(v => <li key={v.id}>{v.full_name} · {v.reference_number} · {v.destination_name}</li>)}</ul>
       </details>}
-      <p className="text-xs text-gray-500">Only visitors who chose to share appear. Phone GPS is approximate (often ±5–30 m) and is not proof of a visitor&apos;s exact location.</p>
+      <p className="text-xs text-gray-500">Visitors are required to share while inside; anyone not shown is not sharing or has no recent position. Phone GPS is approximate (often ±5–30 m) and is not proof of a visitor&apos;s exact location.</p>
     </section>
   )
 }

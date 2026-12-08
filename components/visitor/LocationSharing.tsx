@@ -16,6 +16,9 @@ export function LocationSharing({token}:{token:string}){
   const [accuracy,setAccuracy]=useState<number|null>(null)
   const [updatedAt,setUpdatedAt]=useState<string|null>(null)
   const [pageVisible,setPageVisible]=useState(true)
+  // The blocking prompt can be set aside for this page view only (e.g. GPS off or a different browser), so the
+  // QR needed for checkout is never hidden. Security then sees the visitor as "not sharing".
+  const [promptDismissed,setPromptDismissed]=useState(false)
   const watchId=useRef<number|null>(null)
   const timerId=useRef<ReturnType<typeof setInterval>|null>(null)
   const active=useRef(false)
@@ -129,7 +132,7 @@ export function LocationSharing({token}:{token:string}){
       const message=e.code===1?"Location permission was denied. Turn it on in browser settings or stop sharing.":
         e.code===3?"The phone GPS timed out. Try an open area.":"Phone GPS is currently unavailable."
       setError(message)
-      if(e.code===1)void stop()
+      if(e.code===1){setPromptDismissed(false);void stop()}
     },{enableHighAccuracy:true,timeout:15000,maximumAge:5000})
     if(timerId.current!==null)clearInterval(timerId.current)
     timerId.current=setInterval(()=>{
@@ -179,16 +182,38 @@ export function LocationSharing({token}:{token:string}){
   }
 
   if(permission==="checking")return <section className="mt-5 rounded-xl bg-white p-4 text-sm" role="status">
-    Checking optional location sharing…
+    Checking location sharing…
   </section>
 
-  return <section aria-label="Optional location sharing" className="mt-5 rounded-2xl border border-[#ead2da] bg-[#fff8fa] p-4 sm:p-5">
+  const mustShare=permission==="allowed"&&!watching&&!promptDismissed
+  return <section aria-label="Required location sharing" className="mt-5 rounded-2xl border border-[#ead2da] bg-[#fff8fa] p-4 sm:p-5">
+    {mustShare&&<div role="dialog" aria-modal="true" aria-labelledby="loc-required-title"
+      className="ba-fade-in fixed inset-0 z-[90] grid place-items-center bg-[#471320]/80 p-4">
+      <div className="w-full max-w-md rounded-3xl bg-white p-6 text-center shadow-2xl">
+        <p className="mx-auto grid size-14 place-items-center rounded-full bg-[#f3e5e9] text-2xl" aria-hidden="true">📍</p>
+        <h2 id="loc-required-title" className="mt-3 text-xl font-extrabold text-[#82172a]">Location sharing is required</h2>
+        <p className="mt-2 text-sm leading-relaxed text-gray-700">
+          While you are inside the campus, school security must be able to see your approximate position
+          so they can assist you. It stops and is cleared when you check out.
+        </p>
+        {error&&<p role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-900">{error}</p>}
+        <button type="button" onClick={()=>void start()} disabled={busy}
+          className="mt-5 w-full rounded-xl bg-[#82172a] px-4 py-4 text-base font-extrabold text-white disabled:opacity-60">
+          {busy?"Processing…":remoteSharing?"Resume Location Sharing":"Share My Location"}
+        </button>
+        <button type="button" onClick={()=>setPromptDismissed(true)}
+          className="mt-3 text-sm font-semibold text-gray-600 underline">
+          I can&apos;t share right now — ask a guard for help
+        </button>
+      </div>
+    </div>}
     <div className="flex flex-wrap items-start justify-between gap-2">
-      <div><h3 className="text-lg font-extrabold text-[#82172a]">Optional Phone Location</h3>
+      <div><h3 className="text-lg font-extrabold text-[#82172a]">Required Phone Location</h3>
         <p className="mt-1 text-xs leading-relaxed text-gray-700">
-          Only approved on-duty security personnel can see a recent approximate position.
-          This is not indoor room tracking or emergency monitoring. Phone GPS needs permission,
-          HTTPS, a visible page and internet access. Your entry is never dependent on sharing.
+          Sharing your phone location is required while you are inside the campus, so school security
+          can assist you. Only approved on-duty security personnel can see a recent approximate position.
+          Sharing stops and your position is cleared when you check out. This is not indoor room tracking
+          or emergency monitoring. Phone GPS needs permission, HTTPS, a visible page and internet access.
         </p>
       </div>
       <span className={"rounded-full px-3 py-1 text-xs font-bold "+(watching?
@@ -223,8 +248,8 @@ export function LocationSharing({token}:{token:string}){
       </div>
     </>}
     <p className="mt-3 text-xs text-gray-600">
-      Showing a QR never shares GPS. Saving a QR does not enable tracking.
-      Stop anytime or ask a security guard for help.
+      Showing a QR never shares GPS on its own. If your phone cannot share, ask a security guard for help;
+      your QR still works for checkout.
     </p>
   </section>
 }

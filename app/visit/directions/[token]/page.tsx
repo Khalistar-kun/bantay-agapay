@@ -173,8 +173,8 @@ export default function VisitorWayfindingPage() {
         {route.status==="INSIDE"&&!liveEnabled&&<section className="min-w-0 rounded-2xl border border-rose-100 bg-white p-4 shadow-sm sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="font-bold text-lg">Optional Phone GPS Assistance</h2>
-              <p className="mt-1 text-xs text-gray-600">Check whether your phone is near campus. Live position on the map is not available until the school calibrates this map.</p>
+              <h2 className="font-bold text-lg">Phone GPS Check</h2>
+              <p className="mt-1 text-xs text-gray-600">Check whether your phone is near campus. Live position on the map is not available until the school calibrates this map. Location sharing with school security is required while you are inside: turn it on from your <a className="font-bold underline" href={"/pass/"+token}>QR pass</a>.</p>
             </div>
             <button type="button" disabled={gpsBusy} onClick={()=>void checkSchoolVicinity()}
               className="w-full shrink-0 rounded-xl bg-[#82172a] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50 sm:w-auto">

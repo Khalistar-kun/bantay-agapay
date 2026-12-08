@@ -159,8 +159,10 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
     const context = canvas.getContext("2d")
     if (!context) { setMessage("Camera capture is unavailable."); return }
     const side = Math.min(video.videoWidth, video.videoHeight)
-    // Save the true (non-mirrored) image, like a phone camera / uploaded selfie: the guard compares a real
-    // face, and mirrored text/features would mislead. Only the live preview is CSS-mirrored.
+    // What you see is what you submit: the live preview is mirrored like a selfie, so the captured photo is
+    // mirrored the same way. The review image and the saved photo are identical to the preview the visitor trusted.
+    context.translate(canvas.width, 0)
+    context.scale(-1, 1)
     context.drawImage(video, (video.videoWidth-side)/2, (video.videoHeight-side)/2,
       side, side, 0, 0, canvas.width, canvas.height)
     countdownRef.current?.dispose()
@@ -241,7 +243,7 @@ export function FaceDetection({ onSuccess, onError }: FaceDetectionProps) {
       {/* Frame height is capped so the frame AND the instruction under it fit on a phone screen. */}
       <div className="relative overflow-hidden rounded-[24px] border-2 border-primary-700 bg-gray-950 aspect-square mx-auto shadow-xl"
         style={{ width: "min(100%, 440px, 52vh)" }}>
-        {/* Live preview is mirrored like a selfie; the captured JPEG (shown after capture and saved) is the true orientation. */}
+        {/* Live preview, review image and saved photo all share the same (selfie-mirrored) orientation. */}
         <video ref={videoRef} muted autoPlay playsInline style={{ transform: "scaleX(-1)" }}
           className={"h-full w-full object-cover " + (capturedPhoto ? "hidden" : "")} />
         {capturedPhoto ? <img src={capturedPhoto} alt="Visitor photo preview" className="absolute inset-0 w-full h-full object-cover" /> :

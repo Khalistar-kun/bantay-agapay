@@ -27,7 +27,7 @@ export async function GET(){
       }
     })
     return NextResponse.json({visitors,checkedAt:new Date(now).toISOString(),
-      notice:'Coordinates are shown only while voluntarily shared and recent. Never treat a GPS pin as proof of campus location or identity.'},
+      notice:'Coordinates are shown only while shared by the visitor and recent. Never treat a GPS pin as proof of campus location or identity.'},
       {headers:noStore})
   }catch{
     return NextResponse.json({error:'Live campus roster is unavailable. Retry or use school gate records.'},{status:503,headers:noStore})
